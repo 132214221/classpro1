@@ -1,0 +1,37 @@
+rules:
+  - id: classpro-no-innerhtml
+    patterns:
+      - pattern-either:
+          - pattern: $EL.innerHTML = $VAL
+          - pattern: $EL.outerHTML = $VAL
+          - pattern: $EL.insertAdjacentHTML(...)
+    message: "禁止於前端程式碼使用 innerHTML/outerHTML/insertAdjacentHTML，請改用 safe DOM API (textContent / createElement)。"
+    languages: [javascript, typescript]
+    severity: ERROR
+    paths:
+      include:
+        - frontend/js/
+
+  - id: classpro-no-service-role-in-frontend
+    pattern-regex: "service_role"
+    message: "禁止於前端程式碼出現 service_role 關鍵字或金鑰。"
+    languages: [javascript, html]
+    severity: ERROR
+    paths:
+      include:
+        - frontend/
+      exclude:
+        - frontend/assets/vendor/
+
+  - id: classpro-no-dynamic-eval
+    patterns:
+      - pattern-either:
+          - pattern: eval(...)
+          - pattern: new Function(...)
+          - pattern: document.write(...)
+    message: "禁止使用動態程式碼執行 (eval / new Function / document.write)。"
+    languages: [javascript, typescript]
+    severity: ERROR
+    paths:
+      exclude:
+        - frontend/assets/vendor/

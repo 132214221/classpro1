@@ -1,0 +1,119 @@
+name: Security & Vulnerability Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+  gitleaks-scan:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  semgrep-scan:
+    name: Semgrep SAST Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Semgrep
+        run: pip install semgrep
+      - name: Run Semgrep with strict failure on Medium+
+        run: |
+          mkdir -p reports/source-code-scan
+          semgrep scan --config p/javascript --config p/typescript --config p/security-audit --config .semgrep.yml \
+            --exclude frontend/assets/vendor --exclude reports --exclude dist --exclude node_modules \
+            --json -o reports/source-code-scan/semgrep-report.json .
+          node -e '
+            const r = require("./reports/source-code-scan/semgrep-report.json");
+            const hits = (r.results || []).filter(x => ["WARNING","ERROR","MEDIUM","HIGH","CRITICAL"].includes(String(x.extra?.severity || "").toUpperCase()));
+            console.log("Semgrep findings >= WARNING/Medium:", hits.length);
+            if (hits.length > 0) process.exit(1);
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: semgrep-report
+          path: reports/source-code-scan/semgrep-report.json
+
+  npm-audit-scan:
+    name: npm audit Dependency Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Run npm audit (fail on moderate/medium+)
+        run: |
+          mkdir -p reports/vulnerability-scan
+          npm audit --audit-level=moderate --json > reports/vulnerability-scan/npm-audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: npm-audit-report
+          path: reports/vulnerability-scan/npm-audit.json
+
+  codeql-scan:
+    name: CodeQL SAST Analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:javascript-typescript"
+
+  owasp-zap-scan:
+    name: OWASP ZAP Baseline Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci && npm run build:pages && npm run verify:pages
+      - name: Start hardened preview server and scan with OWASP ZAP
+        run: |
+          mkdir -p reports/vulnerability-scan
+          node scripts/dev-server.mjs --dist &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID || true" EXIT
+          sleep 2
+          docker run --rm --user "$(id -u):$(id -g)" --network host -v "$PWD/reports/vulnerability-scan:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
+            -t http://127.0.0.1:8765/index.html \
+            -J zap-report.json -r zap-report.html || true
+          node -e '
+            const r = require("./reports/vulnerability-scan/zap-report.json");
+            const alerts = (r.site || []).flatMap(s => s.alerts || []);
+            const bad = alerts.filter(a => Number(a.riskcode) >= 2);
+            console.log("ZAP Medium/High/Critical alerts:", bad.length);
+            if (bad.length > 0) process.exit(1);
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zap-scan-reports
+          path: reports/vulnerability-scan/

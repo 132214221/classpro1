@@ -1,0 +1,29 @@
+.entry-options, .demo-panel { padding: 16px; margin: 16px 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.entry-option { padding: 12px 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.entry-option + .entry-option { border-top: 1px solid var(--line); }
+.entry-option h2, .entry-option p { margin: 0; }
+.demo-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; margin-bottom: 14px; border: 1px solid var(--line); background: var(--header); }
+.demo-heading h2 { margin: 0; }
+.demo-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.demo-form label { padding: 8px 10px; border: 1px solid var(--line); background: var(--header); }
+.demo-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.demo-form .demo-actions { grid-column: 1 / -1; }
+.demo-table-wrap { border: 1px solid var(--line); overflow-x: auto; margin: 14px 0; }
+.demo-table { width: 100%; min-width: 520px; border-collapse: collapse; text-align: left; background: var(--surface); }
+.demo-table th, .demo-table td { padding: 10px; border: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+.demo-table th { color: var(--muted); background: var(--header); }
+.demo-table tr:nth-child(even) { background: #fafbfc; }
+.demo-panel input[type="file"] { min-height: 44px; height: auto; }
+.demo-status { display: inline-block; padding: 3px 8px; border-radius: var(--radius); border: 1px solid #bdd6e1; background: var(--blue-light); color: var(--blue-hover); }
+.demo-status.inactive { border-color: #df9d8e; background: var(--red-light); color: var(--red); }
+.admin-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.admin-tabs .button[aria-selected="true"] { background: var(--blue); color: white; border-color: var(--blue-hover); }
+#catalog-editor .dialog-body, #catalog-editor-slots { display: grid; gap: 12px; }
+#catalog-editor .dialog-body > :is(h3, .field-help, .notice) { margin: 0; }
+#catalog-editor-slots:empty { display: none; }
+#catalog-add-slot { justify-self: start; }
+@media (max-width: 600px) {
+    .entry-options, .demo-panel { padding: 12px; }
+    .entry-option > .button { width: 100%; }
+    .demo-form { grid-template-columns: minmax(0, 1fr); }
+}

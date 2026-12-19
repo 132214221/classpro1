@@ -1,0 +1,95 @@
+name: Deploy Frontend & Backend
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies cleanly
+        run: npm ci
+
+      - name: Run unit and integration tests
+        run: npm run test:unit && npm run test:integration
+
+      - name: Build GitHub Pages artifact (allowlist)
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          DEPLOY_ENV: production
+        run: npm run build:pages
+
+      - name: Verify Pages artifact contains no secrets or raw xlsx
+        run: npm run verify:pages
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy-pages:
+    needs: build-and-verify
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  deploy-supabase:
+    needs: build-and-verify
+    if: ${{ vars.SUPABASE_PROJECT_REF != '' }}
+    environment:
+      name: production-supabase
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Push database migrations & deploy Edge Functions
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "SUPABASE_ACCESS_TOKEN 尚未設定，略過自動後端部署（請參閱 docs/deployment.md）。"
+            exit 0
+          fi
+          supabase link --workdir backend --project-ref "$SUPABASE_PROJECT_REF"
+          supabase db push --workdir backend
+          supabase functions deploy auth-login --workdir backend --no-verify-jwt
+          supabase functions deploy courses --workdir backend --no-verify-jwt
+          supabase functions deploy favorites --workdir backend --no-verify-jwt
+          supabase functions deploy timetables --workdir backend --no-verify-jwt
+          supabase functions deploy completed-courses --workdir backend --no-verify-jwt
+          supabase functions deploy graduation-progress --workdir backend --no-verify-jwt
+          supabase functions deploy admin --workdir backend --no-verify-jwt

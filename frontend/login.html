@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#075985">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.supabase.co http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; form-action 'self';">
+    <title>登入｜北護課程查詢</title>
+    <link rel="icon" href="assets/icons.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/controls.css">
+    <link rel="stylesheet" href="css/admin.css">
+    <link rel="stylesheet" href="css/account.css">
+    <link rel="stylesheet" href="css/responsive.css">
+    <script defer src="assets/vendor/supabase.min.js"></script>
+    <script type="module" src="js/auth-pages.mjs"></script>
+</head>
+<body>
+<header class="site-header">
+    <div class="header-inner">
+        <a class="brand" href="index.html"><span>北護課程查詢</span></a>
+        <span class="university">國立臺北護理健康大學</span>
+    </div>
+</header>
+<main id="main" class="page-container">
+    <div id="auth-config-warning" class="notice pending" hidden>系統連線參數尚未設定。</div>
+    <div id="operation-error" class="notice danger" tabindex="-1" role="alert" hidden></div>
+
+    <section class="auth-card" aria-labelledby="login-title">
+        <h1 id="login-title">系統登入</h1>
+        <form id="login-form" class="auth-form" method="post">
+            <input type="hidden" id="auth-csrf-token" name="csrf_token" value="">
+            <label>學號／管理員帳號<input name="identifier" type="text" required autocomplete="username" maxlength="32" pattern="[A-Za-z0-9_.-]{4,32}"></label>
+            <label>密碼<input name="password" type="password" required autocomplete="current-password" minlength="8"></label>
+            <div class="auth-actions">
+                <button type="submit" class="button primary">登入</button>
+            </div>
+        </form>
+    </section>
+</main>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#075985">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.supabase.co http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; form-action 'self';">
+    <title>北護課程查詢</title>
+    <link rel="icon" href="assets/icons.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/controls.css">
+    <link rel="stylesheet" href="css/schedule.css">
+    <link rel="stylesheet" href="css/admin.css">
+    <link rel="stylesheet" href="css/account.css">
+    <link rel="stylesheet" href="css/credits.css">
+    <link rel="stylesheet" href="css/responsive.css">
+    <script defer src="assets/vendor/spreadsheet-file-reader.min.js"></script>
+    <script defer src="assets/vendor/supabase.min.js"></script>
+    <script type="module" src="js/app.mjs"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳至主要內容</a>
+<header class="site-header">
+    <div class="header-inner">
+        <a class="brand" href="#student"><span>北護課程查詢</span></a>
+        <span class="university">國立臺北護理健康大學</span>
+        <nav id="student-nav" class="page-nav" aria-label="學生導覽" hidden>
+            <a class="nav-button" href="#student">課程查詢</a>
+            <a class="nav-button" href="#favorites">收藏課程</a>
+            <a class="nav-button" href="#schedule">預排課表 <span id="plan-count" class="nav-count">0</span></a>
+            <a class="nav-button" href="#credits">畢業學分進度</a>
+        </nav>
+        <nav id="admin-nav" class="page-nav" aria-label="管理員導覽" hidden>
+            <a class="nav-button" href="#admin">管理後台</a>
+            <a class="nav-button" href="#student">課程查詢</a>
+        </nav>
+        <div id="auth-bar" class="auth-bar"></div>
+    </div>
+</header>
+<main id="main" class="page-container" tabindex="-1">
+    <div id="config-warning" class="notice pending" hidden>系統連線參數尚未設定。</div>
+    <div id="operation-error" class="notice danger" tabindex="-1" role="alert" hidden></div>
+
+    <section id="login-page" class="auth-card" aria-labelledby="inline-login-title">
+        <h1 id="inline-login-title" tabindex="-1">系統登入</h1>
+        <form id="inline-login-form" class="auth-form" method="post">
+            <input type="hidden" name="csrf_token" value="">
+            <label>學號／管理員帳號<input name="identifier" type="text" required autocomplete="username" maxlength="32" pattern="[A-Za-z0-9_.-]{4,32}"></label>
+            <label>密碼<input name="password" type="password" required autocomplete="current-password" minlength="8"></label>
+            <div class="auth-actions">
+                <button type="submit" class="button primary">登入</button>
+            </div>
+        </form>
+    </section>
+
+    <section id="search-page" aria-labelledby="search-title" hidden>
+        <div class="page-heading">
+            <h1 id="search-title" tabindex="-1">課程查詢</h1>
+            <div class="sort-bar">
+                <label>排序
+                    <select id="sort-select" name="sort" form="search-form">
+                        <option value="default">預設順序</option>
+                        <option value="code_asc">科目編號</option>
+                        <option value="name_asc">科目名稱</option>
+                        <option value="credits_desc">學分高至低</option>
+                        <option value="credits_asc">學分低至高</option>
+                    </select>
+                </label>
+                <button id="clear-all-search" type="button" class="button small">重設條件</button>
+            </div>
+        </div>
+        <form id="search-form">
+            <fieldset id="search-fields" class="search-fields" disabled>
+                <legend class="sr-only">科目查詢條件</legend>
+                <div class="basic-search">
+                    <label><span>開課學期 <span class="required">*</span></span><select id="query-semester" name="semesters" required><option value="">載入中…</option></select></label>
+                    <label>科目名稱<input type="search" name="q" id="course-query" maxlength="120"></label>
+                    <label>系所<select id="query-department" name="departments"><option value="">全部系所</option></select></label>
+                    <div class="search-actions">
+                        <button class="button primary" type="submit"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"></use></svg>查詢</button>
+                        <button id="advanced-toggle" class="button" type="button" aria-expanded="false" aria-controls="advanced-panel"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sliders"></use></svg>進階篩選</button>
+                    </div>
+                </div>
+                <p id="filter-dirty" class="notice pending" hidden>條件已變更，請重新查詢。</p>
+                <div id="advanced-panel" class="advanced-panel" hidden>
+                    <div class="panel-heading"><h2>進階篩選</h2></div>
+                    <div class="advanced-grid">
+                        <fieldset class="filter-group"><legend>課別</legend><div id="filter-types" class="check-options"></div></fieldset>
+                        <fieldset class="filter-group"><legend>年級</legend><div id="filter-grades" class="check-options"></div></fieldset>
+                        <fieldset class="filter-group"><legend>星期</legend><div id="filter-days" class="check-options"></div></fieldset>
+                        <fieldset class="filter-group filter-group-wide"><legend>節次</legend><div id="filter-periods" class="check-options"></div></fieldset>
+                        <label>班組<input name="classGroup" maxlength="24"></label>
+                        <label>教室編號<input name="room" maxlength="128"></label>
+                        <label>科目編號<input name="code" maxlength="24"></label>
+                        <label>課別名稱<select id="filter-category" name="categories"><option value="">不限課別名稱</option></select></label>
+                    </div>
+                    <div class="panel-actions"><button id="clear-advanced" type="button" class="button">清除進階條件</button><div><button id="cancel-advanced" type="button" class="button">取消</button><button type="submit" class="button primary">套用並查詢</button></div></div>
+                </div>
+            </fieldset>
+        </form>
+        <div id="applied-region" class="applied-region" hidden><span class="applied-label">已套用條件</span><div id="applied-chips" class="chips"></div></div>
+        <section id="results-region" class="results-region" aria-live="polite">
+            <div id="initial-state" class="empty-state initial">載入課程中…</div>
+            <div id="results-content"></div>
+        </section>
+    </section>
+
+    <section id="favorites-page" aria-labelledby="favorites-title" hidden>
+        <div class="page-heading">
+            <h1 id="favorites-title" tabindex="-1">收藏課程</h1>
+            <a class="button" href="#student">返回課程查詢</a>
+        </div>
+        <div id="favorites-empty" class="empty-state bordered">
+            <h2>尚無收藏課程</h2>
+        </div>
+        <div id="favorites-list" class="plan-courses" hidden></div>
+    </section>
+
+    <section id="schedule-page" aria-labelledby="schedule-title" hidden>
+        <div class="page-heading"><h1 id="schedule-title" tabindex="-1">預排課表</h1><button type="button" class="button primary" data-create-plan>新增預排課表</button></div>
+        <div id="no-plans" class="empty-state bordered">
+            <svg class="empty-icon" aria-hidden="true"><use href="assets/icons.svg#calendar"></use></svg>
+            <h2>尚無預排課表</h2>
+            <button class="button primary" type="button" data-create-plan>新增預排課表</button>
+        </div>
+        <div id="plan-workspace" hidden>
+            <div class="plan-toolbar"><label class="plan-selector">課表方案<select id="plan-select" aria-label="切換預排課表"></select></label><div class="plan-management"><button id="rename-plan" class="button small" type="button">重新命名</button><button id="delete-plan" class="button small danger-button" type="button">刪除方案</button></div></div>
+            <div class="summary-strip" aria-label="預排課表統計">
+                <div><span>課程數</span><strong id="summary-count">0</strong><span>門</span></div>
+                <div><span>總學分</span><strong id="summary-credits">0</strong><span>學分</span></div>
+                <div><span>衝堂數</span><strong id="summary-conflicts">0</strong><span>組</span></div>
+                <p id="saved-status" class="saved-status"></p>
+            </div>
+            <div id="conflict-region" aria-live="polite"></div>
+            <div class="schedule-heading">
+                <h2>每週課表</h2>
+                <div class="schedule-actions">
+                    <label class="week-select">週次<select id="week-select"><option value="all">全學期</option></select></label>
+                    <div class="view-switch" aria-label="課表顯示方式"><button type="button" data-view="week" aria-pressed="true">週課表</button><button type="button" data-view="list" aria-pressed="false">課程清單</button></div>
+                    <button id="export-plan" class="button small" type="button"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"></use></svg>匯出 XLS</button>
+                    <button id="print-plan" class="button small" type="button">列印課表</button>
+                </div>
+            </div>
+            <div id="empty-plan" class="notice print-exclude"><strong>課表尚無課程</strong><a href="#student">前往課程查詢</a></div>
+            <p id="grid-help" class="grid-help muted">可橫向捲動查看。</p>
+            <div id="week-grid" class="week-grid" tabindex="0" role="region" aria-label="每週課表"></div>
+            <div id="plan-courses" class="plan-courses" hidden></div>
+            <p class="print-disclaimer">預排不等於校方選課。</p>
+        </div>
+    </section>
+
+    <section id="credits-page" aria-labelledby="credits-title" hidden>
+        <div class="page-heading">
+            <h1 id="credits-title" tabindex="-1">歷年修課與畢業學分進度</h1>
+        </div>
+        <div id="credits-dashboard"></div>
+    </section>
+
+    <section id="admin-page" aria-labelledby="admin-title" hidden>
+        <div class="page-heading"><h1 id="admin-title" tabindex="-1">管理後台</h1></div>
+        <p id="admin-forbidden" class="notice danger" hidden>權限不足。</p>
+        <p id="catalog-loading" class="notice" role="status">載入中…</p>
+
+        <div id="admin-workspace" hidden>
+            <div id="admin-tabs" class="admin-tabs" role="tablist" aria-label="管理後台功能">
+                <button type="button" class="button small" role="tab" data-admin-tab="courses" aria-selected="true">課程管理</button>
+                <button type="button" class="button small" role="tab" data-admin-tab="import" aria-selected="false">批次匯入</button>
+                <button type="button" class="button small" role="tab" data-admin-tab="students" aria-selected="false">學生與修課紀錄</button>
+                <button type="button" class="button small" role="tab" data-admin-tab="requirements" aria-selected="false">畢業學分門檻</button>
+                <button type="button" class="button small" role="tab" data-admin-tab="users" aria-selected="false">帳號與稽核</button>
+            </div>
+
+            <section id="catalog-management" class="demo-panel" aria-labelledby="catalog-title">
+                <div class="demo-heading">
+                    <h2 id="catalog-title">課程目錄</h2>
+                    <div class="demo-actions">
+                        <button id="catalog-new" type="button" class="button primary">新增課程</button>
+                        <button id="catalog-export" type="button" class="button" disabled>匯出 JSON</button>
+                    </div>
+                </div>
+                <p id="catalog-status" class="notice" role="status" tabindex="-1" hidden></p>
+                <form id="catalog-filters" class="demo-form" role="search" aria-label="管理課程篩選">
+                    <label>課名或編號<input type="search" name="q" maxlength="120"></label>
+                    <label>開課學期<select name="semester"><option value="">全部學期</option></select></label>
+                    <label>狀態<select name="state"><option value="">全部</option><option value="listed">未下架</option><option value="archived">已下架</option></select></label>
+                </form>
+                <div class="demo-table-wrap" tabindex="0" role="region" aria-label="課程清單">
+                    <table class="demo-table"><thead><tr><th scope="col">科目／班別全碼</th><th scope="col">學期</th><th scope="col">班組</th><th scope="col">學分</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead><tbody id="catalog-rows"></tbody></table>
+                </div>
+                <div class="results-pager"><span id="catalog-count" aria-live="polite" tabindex="-1"></span><div><button id="catalog-prev" class="button small" type="button">上一頁</button><button id="catalog-next" class="button small" type="button">下一頁</button></div></div>
+            </section>
+
+            <section id="admin-import-panel" class="demo-panel" hidden>
+                <div class="demo-heading"><h2>試算表批次匯入</h2></div>
+                <div class="demo-form">
+                    <label>選擇試算表 (.xlsx)<input id="import-file-input" type="file" accept=".xlsx"></label>
+                    <div class="demo-actions">
+                        <button id="import-preview-btn" type="button" class="button">預覽匯入</button>
+                        <button id="import-commit-btn" type="button" class="button primary" disabled>確認匯入</button>
+                    </div>
+                </div>
+                <p id="import-summary" class="notice" hidden></p>
+                <div id="import-preview-wrap" class="demo-table-wrap" hidden>
+                    <table class="demo-table"><thead><tr><th scope="col">列號</th><th scope="col">判定</th><th scope="col">班別識別</th><th scope="col">科目名稱</th><th scope="col">訊息</th></tr></thead><tbody id="import-preview-rows"></tbody></table>
+                </div>
+            </section>
+
+            <section id="admin-students-panel" class="demo-panel" hidden>
+                <div class="demo-heading">
+                    <h2>學生帳號與修課紀錄管理</h2>
+                    <button id="admin-create-student-btn" type="button" class="button primary">配發學生帳號</button>
+                </div>
+                <form id="admin-student-search-form" class="demo-form">
+                    <label>學號或姓名<input id="admin-student-search-q" type="search" maxlength="120"></label>
+                    <div class="demo-actions"><button type="submit" class="button primary">查詢</button></div>
+                </form>
+                <div class="demo-table-wrap">
+                    <table class="demo-table"><thead><tr><th scope="col">學號</th><th scope="col">姓名</th><th scope="col">系所／入學年</th><th scope="col">操作</th></tr></thead><tbody id="admin-student-rows"></tbody></table>
+                </div>
+                <div id="admin-student-detail" hidden>
+                    <h3 id="admin-selected-student"></h3>
+                    <form id="admin-student-profile-form" class="demo-form">
+                        <label>姓名<input name="full_name" required maxlength="80"></label>
+                        <label>系所<select name="department_id"></select></label>
+                        <label>入學年度（民國年）<input name="admission_year" type="number" min="90" max="200"></label>
+                        <label class="check-option"><input name="is_active" type="checkbox">啟用</label>
+                        <div class="demo-actions"><button type="submit" class="button primary">儲存學籍</button><button id="admin-add-completed-btn" type="button" class="button">新增修課紀錄</button></div>
+                    </form>
+                    <div class="demo-table-wrap">
+                        <table class="demo-table"><thead><tr><th scope="col">學期</th><th scope="col">課程名稱／代碼</th><th scope="col">修別／學分</th><th scope="col">成績</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead><tbody id="admin-completed-rows"></tbody></table>
+                    </div>
+                </div>
+            </section>
+
+            <section id="admin-requirements-panel" class="demo-panel" hidden>
+                <div class="demo-heading">
+                    <h2>畢業學分門檻</h2>
+                    <div class="demo-actions">
+                        <select id="admin-req-dept-filter" aria-label="篩選系所"></select>
+                        <button id="admin-new-req-btn" type="button" class="button primary">新增門檻</button>
+                    </div>
+                </div>
+                <div class="demo-table-wrap">
+                    <table class="demo-table"><thead><tr><th scope="col">系所</th><th scope="col">入學年度</th><th scope="col">總學分</th><th scope="col">必修／選修</th><th scope="col">備註</th><th scope="col">操作</th></tr></thead><tbody id="admin-req-rows"></tbody></table>
+                </div>
+            </section>
+
+            <section id="admin-users-panel" class="demo-panel" hidden>
+                <div class="demo-heading"><h2>帳號清單</h2></div>
+                <div class="demo-table-wrap">
+                    <table class="demo-table"><thead><tr><th scope="col">學號／帳號</th><th scope="col">姓名</th><th scope="col">角色</th><th scope="col">狀態</th></tr></thead><tbody id="admin-all-users-rows"></tbody></table>
+                </div>
+                <h3>操作稽核紀錄</h3>
+                <div class="demo-table-wrap">
+                    <table class="demo-table"><thead><tr><th scope="col">時間</th><th scope="col">動作</th><th scope="col">對象</th><th scope="col">結果</th></tr></thead><tbody id="admin-audit-rows"></tbody></table>
+                </div>
+            </section>
+        </div>
+    </section>
+</main>
+<footer class="site-footer"><div class="footer-inner"><span>國立臺北護理健康大學 課程查詢系統</span></div></footer>
+
+<dialog id="catalog-editor" class="detail-dialog" aria-labelledby="catalog-editor-title">
+    <form id="catalog-editor-form" autocomplete="off">
+        <div class="dialog-heading"><h2 id="catalog-editor-title">新增課程</h2><button type="button" data-close-dialog class="button small">關閉</button></div>
+        <div class="dialog-body">
+            <div class="demo-form">
+                <label>開課學期<input name="semester" required inputmode="numeric" maxlength="4" pattern="[0-9]{3}[12]"></label>
+                <label>班別全碼<input name="fullCode" required maxlength="24"></label>
+                <label>科目編號<input name="code" required maxlength="24"></label>
+                <label>系所代碼<input name="departmentCode" required maxlength="5" autocapitalize="characters" pattern="[0-9][0-9A-Z][0-9]{3}"></label>
+                <label>科目中文名稱<input name="name" required maxlength="120"></label>
+                <label>科目英文名稱<input name="englishName" maxlength="200"></label>
+                <label>班組<input name="classGroup" required maxlength="24"></label>
+                <label>年級<input name="grade" required maxlength="24"></label>
+                <label>科目組別<input name="section" maxlength="24"></label>
+                <label>課別代碼<input name="typeCode" required maxlength="24"></label>
+                <label>課別名稱<input name="type" required maxlength="80"></label>
+                <label>學分<input name="credits" type="number" min="0" step="0.01" required></label>
+                <label>時數／週<input name="hours" type="number" min="0" step="0.01" required></label>
+                <label class="check-option"><input name="closed" type="checkbox">已關課</label>
+            </div>
+            <h3>上課時段</h3>
+            <div id="catalog-editor-slots"></div>
+            <button id="catalog-add-slot" type="button" class="button small">新增時段</button>
+            <p id="catalog-editor-error" class="notice danger" role="alert" tabindex="-1" hidden></p>
+        </div>
+        <div class="dialog-actions"><button type="button" class="button" data-close-dialog>取消</button><button type="submit" class="button primary">儲存</button></div>
+    </form>
+</dialog>
+<template id="catalog-slot-template">
+    <fieldset class="filter-group">
+        <legend>時段</legend>
+        <div class="demo-form">
+            <label>星期<select name="day" required><option value="">請選星期</option><option value="1">週一</option><option value="2">週二</option><option value="3">週三</option><option value="4">週四</option><option value="5">週五</option><option value="6">週六</option><option value="7">週日</option></select></label>
+            <label>節次<input name="periods" required></label>
+            <label>週次<input name="weeks"></label>
+            <label>教室<input name="room" maxlength="128"></label>
+            <button class="button small danger-button" type="button" data-remove-slot>移除</button>
+        </div>
+    </fieldset>
+</template>
+
+<dialog id="plan-dialog" class="form-dialog" aria-labelledby="plan-dialog-title">
+    <form id="plan-form">
+        <div class="dialog-heading"><h2 id="plan-dialog-title">新增預排課表</h2><button type="button" class="icon-button" data-close-dialog aria-label="關閉"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#x"></use></svg></button></div>
+        <div class="dialog-body">
+            <p id="plan-dialog-description" class="muted"></p>
+            <label>課表名稱<input id="plan-name" required maxlength="60" autocomplete="off"></label>
+            <label>規劃學期<select id="plan-semester" required></select></label>
+            <p id="plan-form-error" class="notice danger" role="alert" hidden></p>
+        </div>
+        <div class="dialog-actions"><button type="button" class="button" data-close-dialog>取消</button><button id="plan-save" type="submit" class="button primary">建立</button></div>
+    </form>
+</dialog>
+
+<dialog id="detail-dialog" class="detail-dialog" aria-labelledby="detail-title">
+    <div class="dialog-heading"><button type="button" class="button small" data-close-dialog><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#back"></use></svg>返回</button></div>
+    <div id="detail-content" class="dialog-body"><h2 id="detail-title">科目詳情</h2></div>
+    <p id="detail-error" class="notice danger" role="alert" hidden></p>
+    <div id="detail-actions" class="dialog-actions"></div>
+</dialog>
+
+<dialog id="admin-create-student-dialog" class="form-dialog" aria-labelledby="admin-create-student-title">
+    <form id="admin-create-student-form" autocomplete="off">
+        <div class="dialog-heading"><h2 id="admin-create-student-title">配發學生帳號</h2><button type="button" data-close-dialog class="button small">關閉</button></div>
+        <div class="dialog-body">
+            <label>學號<input name="account_id" required maxlength="32" pattern="[A-Za-z0-9_.-]{4,32}"></label>
+            <label>姓名<input name="full_name" required maxlength="80"></label>
+            <label>初始密碼（至少 8 碼）<input name="password" type="password" required minlength="8" maxlength="128"></label>
+            <label>系所<select name="department_code"></select></label>
+            <label>入學年度（民國年）<input name="admission_year" type="number" min="90" max="200"></label>
+            <p id="admin-create-student-error" class="notice danger" role="alert" hidden></p>
+        </div>
+        <div class="dialog-actions"><button type="button" class="button" data-close-dialog>取消</button><button type="submit" class="button primary">建立帳號</button></div>
+    </form>
+</dialog>
+
+<dialog id="admin-record-dialog" class="form-dialog" aria-labelledby="admin-record-dialog-title">
+    <form id="admin-record-form">
+        <div class="dialog-heading"><h2 id="admin-record-dialog-title">維護修課紀錄</h2><button type="button" data-close-dialog class="button small">關閉</button></div>
+        <div class="dialog-body">
+            <label>修課學期<input name="semester" required maxlength="4" pattern="[0-9]{3}[12]"></label>
+            <label>科目編號<input name="course_code" required maxlength="24"></label>
+            <label>課程名稱<input name="course_name" required maxlength="120"></label>
+            <label>學分數<input name="credits" type="number" min="0" max="30" step="0.01" required></label>
+            <label>修別<select name="course_type"><option value="required">必修</option><option value="elective">選修</option></select></label>
+            <label>分類<select name="course_category"><option value="general_required">通識必修</option><option value="university_mandatory">校訂必修</option><option value="department_mandatory">系訂必修</option><option value="major_required">專業必修</option><option value="general_elective">通識選修</option><option value="major_elective">專業選修</option><option value="other">操行／其他</option></select></label>
+            <label>成績<input name="grade" maxlength="20"></label>
+            <label>狀態<select name="status"><option value="passed">通過</option><option value="failed">未通過</option></select></label>
+            <p id="admin-record-error" class="notice danger" role="alert" hidden></p>
+        </div>
+        <div class="dialog-actions"><button type="button" class="button" data-close-dialog>取消</button><button type="submit" class="button primary">儲存</button></div>
+    </form>
+</dialog>
+
+<dialog id="admin-req-dialog" class="form-dialog" aria-labelledby="admin-req-dialog-title">
+    <form id="admin-req-form">
+        <div class="dialog-heading"><h2 id="admin-req-dialog-title">畢業學分門檻</h2><button type="button" data-close-dialog class="button small">關閉</button></div>
+        <div class="dialog-body">
+            <label>系所<select name="department_id" required></select></label>
+            <label>入學年度（民國年）<input name="admission_year" type="number" min="90" max="200" required></label>
+            <label>總學分需求<input name="required_total" type="number" min="1" max="300" step="0.01" required></label>
+            <label>必修需求<input name="required_mandatory" type="number" min="0" max="300" step="0.01" required></label>
+            <label>選修需求<input name="required_elective" type="number" min="0" max="300" step="0.01" required></label>
+            <label>通識需求<input name="required_general" type="number" min="0" max="300" step="0.01"></label>
+            <label>重修採計<select name="retake_policy"><option value="highest_credits_latest">取通過且最高學分（同分取最新）</option><option value="latest_passed">取最新通過</option><option value="first_passed">取首次通過</option></select></label>
+            <label>備註<input name="rule_note" maxlength="500"></label>
+            <p id="admin-req-error" class="notice danger" role="alert" hidden></p>
+        </div>
+        <div class="dialog-actions"><button type="button" class="button" data-close-dialog>取消</button><button type="submit" class="button primary">儲存</button></div>
+    </form>
+</dialog>
+
+<dialog id="confirm-dialog" class="form-dialog" aria-labelledby="confirm-dialog-title">
+    <div class="dialog-heading"><h2 id="confirm-dialog-title">確認操作</h2><button type="button" data-close-dialog class="button small">關閉</button></div>
+    <div class="dialog-body"><p id="confirm-dialog-message"></p></div>
+    <div class="dialog-actions"><button type="button" class="button" data-close-dialog>取消</button><button id="confirm-dialog-ok" type="button" class="button primary danger-button">確認</button></div>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<noscript><p class="notice danger">請啟用 JavaScript。</p></noscript>
+</body>
+</html>

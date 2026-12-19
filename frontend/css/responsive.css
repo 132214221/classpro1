@@ -1,0 +1,94 @@
+@media screen and (max-width: 1200px) {
+    .header-inner, .footer-inner { padding-left: 16px; padding-right: 16px; }
+    .page-container { padding: 18px 16px 32px; }
+    .header-inner { gap: 8px 14px; }
+    .university { width: 100%; }
+    .public-note { max-width: 100%; }
+    .basic-search { grid-template-columns: repeat(2, minmax(0, 1fr)) 190px; }
+    .basic-search > label { grid-template-columns: 125px minmax(0, 1fr); gap: 8px; }
+    .schedule-heading { flex-wrap: wrap; }
+    .saved-status { margin-left: 0; }
+    .summary-strip { flex-wrap: wrap; gap: 16px 24px; }
+    .results-heading { align-items: flex-start; flex-wrap: wrap; }
+}
+@media screen and (max-width: 1000px) {
+    .result-table-wrap { display: none; }
+    .result-cards { display: block; }
+    .basic-search { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .basic-search > label { grid-template-columns: 1fr; gap: 6px; }
+    .basic-search > label:last-of-type { grid-column: 1 / -1; border-bottom: 1px solid var(--line); }
+    .search-actions { grid-column: 1 / -1; grid-row: auto; flex-direction: row; }
+    .search-actions .button { flex: 1; }
+    .panel-heading { display: block; }
+    .panel-heading span { display: block; margin-top: 8px; }
+    .plan-toolbar { align-items: flex-start; flex-direction: column; gap: 14px; }
+    .plan-selector { width: 100%; }
+    .plan-courses { grid-template-columns: 1fr; }
+    .footer-inner { flex-direction: column; gap: 6px; }
+}
+@media screen and (max-width: 600px) {
+    body { font-size: 18px; }
+    .header-inner { padding: 10px 12px; gap: 8px; }
+    .brand { width: 100%; font-size: 24px; }
+    .university { font-size: 17px; }
+    .page-nav { width: 100%; margin: 0; gap: 6px; }
+    .nav-button { padding: 7px 9px; font-size: 18px; white-space: normal; }
+    .public-note { font-size: 17px; }
+    .page-container { padding: 16px 12px 28px; min-height: calc(100vh - 220px); }
+    .page-heading { flex-wrap: wrap; gap: 10px; padding: 10px 12px; margin-bottom: 14px; }
+    .page-heading h1 { font-size: 28px; }
+    .page-heading p { font-size: 18px; }
+    .dataset-badge { white-space: normal; }
+    .source-select { grid-template-columns: 1fr; gap: 6px; padding: 10px; }
+    .basic-search { grid-template-columns: 1fr; }
+    .basic-search > label { grid-column: auto; border-right: 0; padding: 10px; }
+    .basic-search > label:last-of-type { grid-column: auto; }
+    .search-actions { gap: 10px; padding: 10px; flex-wrap: wrap; }
+    .search-actions .button { min-width: 140px; padding: 7px 10px; font-size: 18px; }
+    .advanced-panel { padding: 12px; margin-top: 14px; }
+    .advanced-grid { grid-template-columns: 1fr; gap: 12px; }
+    .check-options { gap: 12px; }
+    .panel-actions, .panel-actions > div { flex-direction: column; }
+    .panel-actions .button { width: 100%; }
+    .applied-region { flex-direction: column; gap: 8px; padding-top: 14px; }
+    .chip { padding: 4px 7px; font-size: 17px; }
+    .results-heading { flex-direction: column; gap: 12px; }
+    .result-count { display: inline-block; }
+    .result-target { width: 100%; flex-wrap: wrap; }
+    .result-target label { flex: 1; min-width: 0; flex-wrap: nowrap; }
+    .result-target select { flex: 1; min-width: 0; width: 100%; }
+    .result-target > .button { font-size: 18px; padding: 7px 10px; }
+    .course-card { padding: 12px; }
+    .card-title { flex-wrap: wrap; gap: 8px; }
+    .card-actions { gap: 8px; }
+    .card-actions .button { font-size: 18px; padding: 7px 10px; }
+    .empty-state { padding: 20px 12px; }
+    .empty-state.initial { padding-left: 0; padding-right: 0; }
+    .results-pager { flex-wrap: wrap; font-size: 18px; }
+    .storage-note { line-height: 1.7; }
+    .plan-toolbar { padding: 12px; }
+    .plan-management { width: 100%; gap: 8px; flex-wrap: wrap; }
+    .plan-management .button { padding: 7px 10px; flex: 1; font-size: 18px; }
+    .summary-strip { gap: 12px 16px; }
+    .summary-strip > div { gap: 6px; }
+    .summary-strip strong { font-size: 28px; }
+    .summary-strip span { font-size: 18px; }
+    .saved-status { width: 100%; font-size: 17px; }
+    .schedule-actions { flex-wrap: wrap; gap: 10px; width: 100%; }
+    .schedule-actions .week-select { flex: 1; }
+    .schedule-heading { margin-top: 18px; gap: 14px; }
+    .view-switch button { font-size: 18px; padding: 7px 10px; }
+    .dialog-heading { padding: 10px 12px; }
+    .dialog-heading h2 { font-size: 24px; }
+    .dialog-body { padding: 14px 12px; }
+    .detail-dialog { max-width: calc(100% - 16px); max-height: calc(100dvh - 16px); }
+    .detail-title { font-size: 28px; }
+    .facts { grid-template-columns: 1fr; }
+    .fact { grid-template-columns: 125px minmax(0, 1fr); }
+    .fact dd { font-size: 18px; }
+    .detail-sidebar { padding: 12px; }
+    .dialog-actions { flex-wrap: wrap; padding: 12px; }
+    .dialog-actions > span { width: 100%; }
+    .detail-dialog .dialog-actions .button { width: 100%; }
+    .footer-inner { padding: 14px 12px; font-size: 17px; }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "ntunhs-classpro",
+  "version": "2.0.0",
+  "private": true,
+  "description": "國立臺北護理健康大學（北護）課程查詢、個人預排課表與畢業學分估算系統（三層式架構）",
+  "type": "module",
+  "scripts": {
+    "build:vendor": "node scripts/build-vendor.mjs",
+    "build:pages": "node scripts/build-pages.mjs",
+    "verify:pages": "node scripts/verify-pages-artifact.mjs",
+    "import:xlsx": "node scripts/import-course-workbook.mjs",
+    "validate:catalog": "node scripts/validate-catalog.mjs",
+    "preview": "node scripts/dev-server.mjs",
+    "test:unit": "node --test tests/unit/*.test.mjs",
+    "test:integration": "node --test tests/integration/*.test.mjs",
+    "test:security": "node --test tests/security/*.test.mjs",
+    "test": "node --test tests/unit/*.test.mjs tests/integration/*.test.mjs tests/security/*.test.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.1"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
