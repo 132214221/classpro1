@@ -14,7 +14,6 @@ export interface ApiSuccessBody<T = unknown> {
 }
 
 const DEFAULT_ORIGINS = [
-    'https://132214221.github.io',
     'http://127.0.0.1:8765',
     'http://localhost:8765',
 ];
@@ -134,11 +133,11 @@ export function mapPgError(error: unknown): HttpError {
 
     const businessMappings: Array<[string, number, string]> = [
         ['AUTH_INACTIVE:', 403, 'AUTH_INACTIVE'],
+        ['STUDENT_REQUIRED:', 403, 'STUDENT_REQUIRED'],
         ['FORBIDDEN:', 403, 'FORBIDDEN'],
         ['SELF_DEACTIVATE_FORBIDDEN:', 422, 'SELF_DEACTIVATE_FORBIDDEN'],
         ['COURSE_NOT_FOUND:', 404, 'COURSE_NOT_FOUND'],
         ['TIMETABLE_NOT_FOUND:', 404, 'TIMETABLE_NOT_FOUND'],
-        ['SUBMISSION_NOT_FOUND:', 404, 'SUBMISSION_NOT_FOUND'],
         ['RECORD_NOT_FOUND:', 404, 'RECORD_NOT_FOUND'],
         ['USER_NOT_FOUND:', 404, 'USER_NOT_FOUND'],
         ['STUDENT_NOT_FOUND:', 404, 'STUDENT_NOT_FOUND'],
@@ -148,12 +147,10 @@ export function mapPgError(error: unknown): HttpError {
         ['DUPLICATE_COURSE:', 409, 'DUPLICATE_COURSE'],
         ['TIMETABLE_CONFLICT:', 409, 'TIMETABLE_CONFLICT'],
         ['VERSION_CONFLICT:', 409, 'VERSION_CONFLICT'],
-        ['ALREADY_REVIEWED:', 409, 'ALREADY_REVIEWED'],
         ['BATCH_NOT_PREVIEW:', 409, 'BATCH_NOT_PREVIEW'],
         ['BATCH_EXPIRED:', 409, 'BATCH_EXPIRED'],
         ['BATCH_HAS_ERRORS:', 422, 'BATCH_HAS_ERRORS'],
         ['CATALOG_REVISION_CHANGED:', 409, 'CATALOG_REVISION_CHANGED'],
-        ['REVIEW_NOTE_REQUIRED:', 422, 'REVIEW_NOTE_REQUIRED'],
         ['VOID_REASON_REQUIRED:', 422, 'VOID_REASON_REQUIRED'],
     ];
 

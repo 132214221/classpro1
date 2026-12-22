@@ -12,7 +12,6 @@ const FORBIDDEN_PATTERNS = [
     { name: 'postgres_dsn', pattern: /postgres(?:ql)?:\/\/[^\s'"]+/iu },
     { name: 'private_key_header', pattern: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/u },
     { name: 'supabase_secret_token', pattern: /sbp_[A-Za-z0-9]{20,}/u },
-    { name: 'workbook_private_heading', pattern: /主開課教師姓名|男學生上課人數|女學生上課人數/u },
 ];
 
 async function walk(dir) {
@@ -47,9 +46,6 @@ export async function verifyPagesArtifact(targetDir = distDir) {
                 errors.push(`${rel} 缺少 Content-Security-Policy meta 標頭`);
             }
             for (const rule of FORBIDDEN_PATTERNS) {
-                if (rel.includes('xls-template') || rel.includes('xls-export')) {
-                    if (rule.name === 'workbook_private_heading') continue;
-                }
                 if (rule.pattern.test(text)) {
                     errors.push(`${rel} 命中安全禁止規則：${rule.name}`);
                 }

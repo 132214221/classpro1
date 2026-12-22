@@ -1,4 +1,4 @@
-import { requireAuth, type AuthContext } from '../_shared/auth.ts';
+import { requireStudent, type AuthContext } from '../_shared/auth.ts';
 import { createEdgeHandler, extractSubPath, serveIfDeno } from '../_shared/edge-runner.ts';
 import { HttpError, jsonOk } from '../_shared/http.ts';
 import { createSupabaseAuthContext, getServiceClient } from '../_shared/supabase-adapter.ts';
@@ -18,8 +18,9 @@ function createSupabaseFavoritesStore(): FavoritesStore {
                 .from('favorites')
                 .select(`
                     id, course_id, created_at,
-                    courses(id, course_key, semester, full_code, course_code, course_name, english_name,
+                    courses(id, course_key, semester, full_code, course_code, section, course_name, english_name,
                             credits, hours, course_type_code, course_type, grade, class_group, is_closed, is_archived,
+                            source_serial, main_teacher, teachers, enrollment_total, enrollment_male, enrollment_female, remarks,
                             departments(department_code, department_name),
                             course_meetings(weekday, periods, periods_text, weeks, weeks_text, classroom))
                 `)
@@ -45,6 +46,14 @@ function createSupabaseFavoritesStore(): FavoritesStore {
                     unavailable: false,
                     course: {
                         ...c,
+                        credits: Number(c.credits),
+                        hours: Number(c.hours),
+                        main_teacher: String(c.main_teacher ?? ''),
+                        teachers: String(c.teachers ?? ''),
+                        enrollment_total: Number(c.enrollment_total ?? 0),
+                        enrollment_male: Number(c.enrollment_male ?? 0),
+                        enrollment_female: Number(c.enrollment_female ?? 0),
+                        remarks: String(c.remarks ?? ''),
                         department_code: dept?.department_code ?? '',
                         department_name: dept?.department_name ?? '',
                         meetings: c.course_meetings ?? [],
@@ -87,7 +96,7 @@ export function createFavoritesHandler(
     authCtx: AuthContext = createSupabaseAuthContext(),
 ) {
     return createEdgeHandler(async (req, requestId, corsHeaders) => {
-        const profile = await requireAuth(req, authCtx);
+        const profile = await requireStudent(req, authCtx);
         const path = extractSubPath(req, 'favorites');
 
         if ((path === '/' || path === '') && req.method === 'GET') {

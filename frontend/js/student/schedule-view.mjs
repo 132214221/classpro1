@@ -12,8 +12,10 @@ import {
     optionEl,
     termLabel,
 } from '../core/dom.mjs';
-import { summarizePlanCourses, validatePlanName, weekTimetable } from '../core/schedule-logic.mjs';
+import { createTimetableIcs } from '../core/ics-export.mjs';
+import { firstConflict, summarizePlanCourses, validatePlanName, weekTimetable } from '../core/schedule-logic.mjs';
 import { createCatalogXls } from '../core/xls-export.mjs';
+import { fetchSemesterFullDetailsMap } from '../services/catalog-service.mjs';
 import {
     addCourseToTimetable,
     createTimetable,
@@ -24,8 +26,11 @@ import {
     renameTimetable,
 } from '../services/student-service.mjs';
 
-function buildWarnings(detail) {
+function buildWarnings(detail, plannable = true) {
     const boxes = [];
+    if (!plannable) {
+        boxes.push(node('p', { className: 'notice pending', text: '此課表為過去學期，僅供檢視、匯出與刪除，已限制不可再新增課程。' }));
+    }
     if (detail.conflicts?.length) {
         boxes.push(node('div', { className: 'conflict-list', attrs: { role: 'alert' } },
             node('h3', { text: '時段衝堂警示' }),
@@ -52,7 +57,7 @@ function atConflict(conflicts, courseId, weekday, period, week) {
 
 function renderEventButton(conflicts, { course, meeting, week, period }) {
     const overlap = atConflict(conflicts, course.id, meeting.weekday, period, week);
-    const typeClass = { '1': 'general', '7': 'elective' }[course.course_type_code] ?? '';
+    const typeClass = { '1': 'general', '5': 'general', '7': 'elective' }[course.course_type_code] ?? '';
     const classes = `event ${typeClass}${overlap ? ' conflicting' : ''}`.trim();
     return node('button', {
         className: classes,
@@ -64,21 +69,39 @@ function renderEventButton(conflicts, { course, meeting, week, period }) {
     );
 }
 
-export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpreadsheet }) {
+export function bindScheduleView({ getSemesters, onChanged, onOpenCourseDetail = null, run, notice, getSpreadsheet }) {
     let plans = [];
     let selectedDetail = null;
     let selectedId = null;
     let loadedOnce = false;
+    let lastLoadedAt = 0;
+    let lastRenderSig = '';
     let view = matchMedia('(max-width: 600px)').matches ? 'list' : 'week';
     let pendingCourse = null;
     let renamingPlan = null;
 
+    const plannableSemesters = () => getSemesters().slice(0, 1);
+    const isPlannableSemester = semester => {
+        const active = plannableSemesters();
+        if (!active.length) return true;
+        return active.includes(semester);
+    };
     const plansFor = semester => plans.filter(p => p.semester === semester);
     const targetPlan = semester => plansFor(semester).find(p => p.id === selectedId) ?? plansFor(semester)[0] ?? null;
 
     function isCourseInTargetPlan(semester, courseId) {
         const t = targetPlan(semester);
         return Boolean(t?.course_ids?.includes(courseId));
+    }
+
+    function hasConflictWithCourse(course) {
+        if (!selectedDetail || selectedDetail.semester !== course.semester) return false;
+        if (isCourseInTargetPlan(course.semester, course.id)) return false;
+        return (selectedDetail.courses ?? []).some(existing => Boolean(firstConflict(course, existing)));
+    }
+
+    function getTargetPlanCourses() {
+        return selectedDetail?.courses ?? [];
     }
 
     function renderGrid(detail, week) {
@@ -109,21 +132,20 @@ export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpre
             text: '移除',
             on: {
                 click: () => void run(async () => {
-                    // 即時樂觀更新畫面後同步後端
                     const prev = selectedDetail;
                     selectedDetail = {
                         ...selectedDetail,
                         courses: selectedDetail.courses.filter(c => c.id !== courseId),
                         unavailable_course_ids: (selectedDetail.unavailable_course_ids ?? []).filter(id => id !== courseId),
                     };
-                    renderWorkspace();
+                    renderWorkspace({ forceDom: true });
                     try {
                         await removeCourseFromTimetable(detail.id, courseId);
-                        await reload();
+                        await reload({ force: true });
                         notice('已從預排課表移除。');
                     } catch (err) {
                         selectedDetail = prev;
-                        renderWorkspace();
+                        renderWorkspace({ forceDom: true });
                         throw err;
                     }
                 }),
@@ -131,7 +153,12 @@ export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpre
         });
 
         const cards = detail.courses.map(c => node('article', { className: 'course-card' },
-            node('h3', { text: c.course_name }),
+            node('h3', {}, node('button', {
+                className: 'course-name',
+                attrs: { type: 'button' },
+                dataset: { courseDetail: c.id },
+                text: c.course_name,
+            })),
             node('p', { text: `${c.course_code} · ${formatNumber(c.credits)} 學分 · ${c.course_type}` }),
             node('p', { text: (c.meetings ?? []).map(meetingText).join('；') || '未提供時段' }),
             makeRemoveBtn(c.id),
@@ -146,12 +173,30 @@ export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpre
         el('plan-courses').replaceChildren(...cards);
     }
 
-    function renderWorkspace() {
+    function renderWorkspace({ forceDom = false } = {}) {
         el('plan-count').textContent = String(plans.length);
         const plan = selectedDetail;
         el('plan-workspace').hidden = !plan;
         el('no-plans').hidden = Boolean(plan);
-        if (!plan) return;
+        if (!plan) {
+            lastRenderSig = '';
+            return;
+        }
+
+        const weekVal = el('week-select').value;
+        const sig = JSON.stringify({
+            plans: plans.map(p => [p.id, p.name, p.semester, p.version]),
+            id: plan.id,
+            version: plan.version,
+            view,
+            weekVal,
+            courseIds: (plan.courses ?? []).map(c => c.id),
+            unavailable: plan.unavailable_course_ids ?? [],
+        });
+        if (!forceDom && sig === lastRenderSig) {
+            return;
+        }
+        lastRenderSig = sig;
 
         el('plan-select').replaceChildren(
             ...plans.map(p => optionEl(p.id, `${p.name} · ${termLabel(p.semester)}`, p.id === selectedId)),
@@ -164,18 +209,20 @@ export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpre
         el('summary-conflicts').classList.toggle('has-conflicts', totalConflicts > 0);
         el('empty-plan').hidden = (plan.courses.length + (plan.unavailable_course_ids?.length ?? 0)) > 0;
         el('export-plan').disabled = plan.courses.length === 0;
-        el('conflict-region').replaceChildren(...buildWarnings(plan));
+        const icsBtn = el('export-plan-ics');
+        if (icsBtn) icsBtn.disabled = plan.courses.length === 0;
+        el('conflict-region').replaceChildren(...buildWarnings(plan, isPlannableSemester(plan.semester)));
         el('week-grid').hidden = view !== 'week';
         el('plan-courses').hidden = view !== 'list';
         el('grid-help').hidden = view !== 'week';
         document.querySelectorAll('[data-view]').forEach(btn => {
             btn.setAttribute('aria-pressed', String(btn.dataset.view === view));
         });
-        renderGrid(plan, el('week-select').value);
+        renderGrid(plan, weekVal);
         renderList(plan);
     }
 
-    async function select(id) {
+    async function select(id, prefetchedDetail = null) {
         if (!id) {
             selectedId = null;
             selectedDetail = null;
@@ -184,23 +231,28 @@ export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpre
             return;
         }
         selectedId = id;
-        selectedDetail = await fetchTimetableDetail(id);
+        selectedDetail = prefetchedDetail && prefetchedDetail.id === id
+            ? prefetchedDetail
+            : await fetchTimetableDetail(id);
         renderWorkspace();
         onChanged();
     }
 
-    async function reload() {
-        plans = await fetchTimetables();
+    async function reload({ force = false } = {}) {
+        const res = await fetchTimetables({ includeFirstDetail: true });
+        plans = res.plans ?? [];
         loadedOnce = true;
+        lastLoadedAt = Date.now();
         if (!plans.length) {
             selectedId = null;
             selectedDetail = null;
-            renderWorkspace();
+            renderWorkspace({ forceDom: force });
             onChanged();
             return;
         }
         const nextId = plans.some(p => p.id === selectedId) ? selectedId : plans[0].id;
-        await select(nextId);
+        const prefetched = res.firstDetail && res.firstDetail.id === nextId ? res.firstDetail : null;
+        await select(nextId, prefetched);
     }
 
     function clearState() {
@@ -208,21 +260,23 @@ export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpre
         selectedId = null;
         selectedDetail = null;
         loadedOnce = false;
-        renderWorkspace();
+        lastLoadedAt = 0;
+        lastRenderSig = '';
+        renderWorkspace({ forceDom: true });
     }
 
     function openPlanModal({ course = null, rename = false } = {}) {
         pendingCourse = course;
         renamingPlan = rename ? selectedDetail : null;
-        const semesters = getSemesters();
-        const term = renamingPlan?.semester ?? course?.semester ?? semesters[0] ?? '1152';
-        const list = semesters.includes(term) ? semesters : [term, ...semesters];
+        const activeSemesters = plannableSemesters();
+        const term = renamingPlan?.semester ?? course?.semester ?? activeSemesters[0] ?? '1152';
+        const list = renamingPlan ? [renamingPlan.semester] : (activeSemesters.length ? activeSemesters : [term]);
         el('plan-dialog-title').textContent = renamingPlan ? '重新命名課表' : '新增預排課表';
         el('plan-dialog-description').textContent = pendingCourse
             ? `建立 ${termLabel(term)} 課表並加入「${pendingCourse.course_name}」`
-            : '';
+            : '僅開放預排最新開課學期課表。';
         el('plan-semester').replaceChildren(...list.map(s => optionEl(s, termLabel(s), s === term)));
-        el('plan-semester').disabled = Boolean(renamingPlan || pendingCourse);
+        el('plan-semester').disabled = true;
         el('plan-name').value = renamingPlan?.name ?? '';
         el('plan-form-error').hidden = true;
         el('plan-save').textContent = renamingPlan ? '儲存' : '建立課表';
@@ -231,17 +285,19 @@ export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpre
     }
 
     async function addCourse(course) {
+        if (!isPlannableSemester(course.semester)) {
+            throw new Error(`預排課表僅開放規劃最新學期課程（${termLabel(plannableSemesters()[0])}）。`);
+        }
         const plan = targetPlan(course.semester);
         if (!plan) {
             openPlanModal({ course });
             return;
         }
-        // 即時樂觀標記已加入，若衝堂則回滾並提示錯誤
         plan.course_ids = [...(plan.course_ids ?? []), course.id];
         onChanged();
         try {
             await addCourseToTimetable(plan.id, course.id);
-            await reload();
+            await reload({ force: true });
             notice('已加入預排課表。');
         } catch (error) {
             plan.course_ids = (plan.course_ids ?? []).filter(id => id !== course.id);
@@ -267,7 +323,7 @@ export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpre
                     selectedId = created.id;
                 }
                 el('plan-dialog').close();
-                await reload();
+                await reload({ force: true });
                 notice(pendingCourse ? '已建立課表並加入課程。' : '課表已建立。');
             } catch (error) {
                 el('plan-form-error').textContent = error.message;
@@ -277,7 +333,15 @@ export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpre
     });
 
     el('schedule-page').addEventListener('click', event => {
-        if (event.target.closest('[data-create-plan]')) openPlanModal();
+        if (event.target.closest('[data-create-plan]')) {
+            openPlanModal();
+            return;
+        }
+        const detailBtn = event.target.closest('[data-course-detail]');
+        if (detailBtn && onOpenCourseDetail) {
+            const course = (selectedDetail?.courses ?? []).find(c => c.id === detailBtn.dataset.courseDetail);
+            if (course) onOpenCourseDetail(course);
+        }
     });
     el('plan-select').addEventListener('change', event => {
         void run(() => select(event.target.value));
@@ -293,7 +357,7 @@ export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpre
         if (!ok) return;
         await deleteTimetable(selectedDetail.id);
         selectedId = null;
-        await reload();
+        await reload({ force: true });
         notice('預排課表已刪除。');
     }));
 
@@ -310,10 +374,26 @@ export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpre
             renderWorkspace();
         });
     });
-    el('export-plan').addEventListener('click', () => void run(() => {
+    el('export-plan').addEventListener('click', () => void run(async () => {
         if (!selectedDetail?.courses?.length) return;
-        const bytes = createCatalogXls({ courses: selectedDetail.courses, spreadsheet: getSpreadsheet() });
+        const [spreadsheet, fullMap] = await Promise.all([
+            getSpreadsheet(),
+            fetchSemesterFullDetailsMap(selectedDetail.semester).catch(() => new Map()),
+        ]);
+        const enriched = selectedDetail.courses.map(c => fullMap.get(c.id) ?? c);
+        const bytes = createCatalogXls({ courses: enriched, spreadsheet });
         downloadFile(bytes, `${selectedDetail.semester}-預排課表.xls`);
+        notice('已匯出完整預排課表 .xls。');
+    }));
+    el('export-plan-ics')?.addEventListener('click', () => void run(() => {
+        if (!selectedDetail?.courses?.length) return;
+        const bytes = createTimetableIcs({
+            name: selectedDetail.name,
+            semester: selectedDetail.semester,
+            courses: selectedDetail.courses,
+        });
+        downloadFile(bytes, `${selectedDetail.semester}-${selectedDetail.name}.ics`, 'text/calendar;charset=utf-8');
+        notice('已匯出 .ics 行事曆檔（可匯入 Google / Apple 行事曆）。');
     }));
     el('print-plan').addEventListener('click', () => {
         document.body.classList.add('printing-plan');
@@ -328,8 +408,12 @@ export function bindScheduleView({ getSemesters, onChanged, run, notice, getSpre
         select,
         addCourse,
         hasLoaded: () => loadedOnce,
-        render: renderWorkspace,
+        getLastLoadedAt: () => lastLoadedAt,
+        render: () => renderWorkspace(),
         isCourseInTargetPlan,
+        hasConflictWithCourse,
+        isPlannableSemester,
+        getTargetPlanCourses,
         getTargetPlans: semester => ({ plans: plansFor(semester), selectedId: targetPlan(semester)?.id ?? null }),
     };
 }

@@ -40,6 +40,20 @@ export interface CourseRecord {
     is_closed: boolean;
     is_archived: boolean;
     version: number;
+    source_serial?: string;
+    main_teacher?: string;
+    teachers?: string;
+    enrollment_total?: number;
+    enrollment_male?: number;
+    enrollment_female?: number;
+    remarks?: string;
+    chinese_summary?: string;
+    english_summary?: string;
+    old_main_teacher_code?: string;
+    old_subject_code?: string;
+    old_schedule_code?: string;
+    old_schedule_name?: string;
+    old_teacher_codes?: string;
     meetings: CourseMeetingRecord[];
 }
 
@@ -56,6 +70,7 @@ export interface CourseFilterParams {
     room: string;
     code: string;
     category: string;
+    teacher: string;
     sort: 'default' | 'code_asc' | 'name_asc' | 'credits_desc' | 'credits_asc';
     page: number;
     pageSize: number;
@@ -75,7 +90,9 @@ export interface CatalogOptionsPayload {
 export interface CoursesStore {
     getCatalogRevision(): Promise<number>;
     getDepartments(): Promise<Array<{ id: string; department_code: string; department_name: string }>>;
-    getPublishedCourses(semester?: string): Promise<CourseRecord[]>;
+    getPublishedCourses(semester?: string, includeDetails?: boolean): Promise<CourseRecord[]>;
+    getSemesterBundle?(semester: string, includeDetails?: boolean): Promise<{ courses: CourseRecord[]; catalogRevision: number }>;
+    getSemesterDetails?(semester: string): Promise<{ details: Array<Record<string, unknown>>; catalogRevision: number }>;
     getCourseByIdOrKey(idOrKey: string): Promise<CourseRecord | null>;
     getCatalogOptions?(): Promise<CatalogOptionsPayload>;
 }
@@ -83,6 +100,63 @@ export interface CoursesStore {
 const VALID_SORTS = new Set(['default', 'code_asc', 'name_asc', 'credits_desc', 'credits_asc']);
 const COLLATOR = new Intl.Collator('zh-TW', { numeric: true });
 const MAX_EXPORT_ROWS = 5000;
+const WEEKS_IN_SEMESTER = 18;
+
+function isFullSemesterWeeks(weeks: number[] | null): boolean {
+    return Array.isArray(weeks)
+        && weeks.length === WEEKS_IN_SEMESTER
+        && weeks.every((w, idx) => w === idx + 1);
+}
+
+export function compactDetailsCourses(courses: CourseRecord[]): Array<Record<string, unknown>> {
+    const optionalKeys = [
+        'source_serial', 'chinese_summary', 'english_summary',
+        'old_main_teacher_code', 'old_subject_code', 'old_schedule_code',
+        'old_schedule_name', 'old_teacher_codes',
+    ] as const;
+    return courses.map(c => {
+        const entry: Record<string, unknown> = { id: c.id };
+        for (const key of optionalKeys) {
+            const val = c[key];
+            if (val) entry[key] = val;
+        }
+        return entry;
+    });
+}
+
+export function compactBundleCourses(courses: CourseRecord[]) {
+    return courses.map(c => ({
+        id: c.id,
+        semester: c.semester,
+        full_code: c.full_code,
+        course_code: c.course_code,
+        section: c.section,
+        course_name: c.course_name,
+        english_name: c.english_name,
+        department_code: c.department_code,
+        credits: c.credits,
+        hours: c.hours,
+        course_type_code: c.course_type_code,
+        course_type: c.course_type,
+        grade: c.grade,
+        class_group: c.class_group,
+        is_closed: c.is_closed,
+        main_teacher: c.main_teacher ?? '',
+        teachers: c.teachers ?? '',
+        enrollment_total: Number(c.enrollment_total ?? 0),
+        enrollment_male: Number(c.enrollment_male ?? 0),
+        enrollment_female: Number(c.enrollment_female ?? 0),
+        remarks: c.remarks ?? '',
+        meetings: c.meetings.map(m => ({
+            weekday: m.weekday,
+            periods: m.periods,
+            periods_text: m.periods_text,
+            weeks: isFullSemesterWeeks(m.weeks) ? 'all' : m.weeks,
+            weeks_text: m.weeks_text,
+            classroom: m.classroom,
+        })),
+    }));
+}
 
 function parseListParam(url: URL, name: string): string[] {
     const all = url.searchParams.getAll(name)
@@ -133,6 +207,7 @@ export function parseCourseQueryParams(url: URL): CourseFilterParams {
         room: normalizeSearchText(url.searchParams.get('room') ?? '').toLowerCase(),
         code: normalizeSearchText(url.searchParams.get('code') ?? url.searchParams.get('courseCode') ?? '').toLowerCase(),
         category: normalizeSearchText(url.searchParams.get('category') ?? url.searchParams.get('typeName') ?? '').toLowerCase(),
+        teacher: normalizeSearchText(url.searchParams.get('teacher') ?? '').toLowerCase(),
         sort: sortRaw as CourseFilterParams['sort'],
         page,
         pageSize,
@@ -164,6 +239,11 @@ export function filterAndSortCourses(courses: CourseRecord[], params: CourseFilt
         if (gradeSet.size && !gradeSet.has(normalizeSearchText(c.grade).toLowerCase())) return false;
         if (params.category && normalizeSearchText(c.course_type).toLowerCase() !== params.category) return false;
         if (params.classGroup && !normalizeSearchText(c.class_group).toLowerCase().includes(params.classGroup)) return false;
+        if (params.teacher) {
+            const mt = normalizeSearchText(c.main_teacher ?? '').toLowerCase();
+            const ts = normalizeSearchText(c.teachers ?? '').toLowerCase();
+            if (!mt.includes(params.teacher) && !ts.includes(params.teacher)) return false;
+        }
         if (params.q) {
             const zh = normalizeSearchText(c.course_name).toLowerCase();
             const en = normalizeSearchText(c.english_name).toLowerCase();
@@ -227,9 +307,11 @@ function buildOptionsFromCourses(
 }
 
 function createSupabaseCoursesStore(): CoursesStore {
-    let optionsCache: { revision: number; expiresAt: number; payload: CatalogOptionsPayload } | null = null;
-    const semesterCache = new Map<string, { revision: number; expiresAt: number; courses: CourseRecord[] }>();
-    const CACHE_TTL_MS = 30_000;
+    let optionsCache: { revision: number; checkedAt: number; expiresAt: number; payload: CatalogOptionsPayload } | null = null;
+    const semesterCache = new Map<string, { revision: number; checkedAt: number; expiresAt: number; courses: CourseRecord[] }>();
+    const detailsCache = new Map<string, { revision: number; checkedAt: number; expiresAt: number; details: Array<Record<string, unknown>>; byId: Map<string, Record<string, unknown>> }>();
+    const CACHE_TTL_MS = 5 * 60_000;
+    const REV_RECHECK_MS = 15_000;
 
     const normalizeRow = (row: Record<string, unknown>): CourseRecord => {
         const dept = row.departments as { department_code?: string; department_name?: string } | null;
@@ -255,6 +337,20 @@ function createSupabaseCoursesStore(): CoursesStore {
             is_closed: Boolean(row.is_closed),
             is_archived: Boolean(row.is_archived),
             version: Number(row.version ?? 1),
+            main_teacher: String(row.main_teacher ?? ''),
+            teachers: String(row.teachers ?? ''),
+            enrollment_total: Number(row.enrollment_total ?? 0),
+            enrollment_male: Number(row.enrollment_male ?? 0),
+            enrollment_female: Number(row.enrollment_female ?? 0),
+            remarks: String(row.remarks ?? ''),
+            ...(row.source_serial !== undefined ? { source_serial: String(row.source_serial ?? '') } : {}),
+            ...(row.chinese_summary !== undefined ? { chinese_summary: String(row.chinese_summary ?? '') } : {}),
+            ...(row.english_summary !== undefined ? { english_summary: String(row.english_summary ?? '') } : {}),
+            ...(row.old_main_teacher_code !== undefined ? { old_main_teacher_code: String(row.old_main_teacher_code ?? '') } : {}),
+            ...(row.old_subject_code !== undefined ? { old_subject_code: String(row.old_subject_code ?? '') } : {}),
+            ...(row.old_schedule_code !== undefined ? { old_schedule_code: String(row.old_schedule_code ?? '') } : {}),
+            ...(row.old_schedule_name !== undefined ? { old_schedule_name: String(row.old_schedule_name ?? '') } : {}),
+            ...(row.old_teacher_codes !== undefined ? { old_teacher_codes: String(row.old_teacher_codes ?? '') } : {}),
             meetings: rawMeetings.map((m: Record<string, unknown>) => ({
                 id: String(m.id ?? ''),
                 weekday: Number(m.weekday),
@@ -271,6 +367,9 @@ function createSupabaseCoursesStore(): CoursesStore {
         id, course_key, semester, full_code, course_code, section, course_name, english_name,
         department_id, credits, hours, course_type_code, course_type, grade, class_group,
         is_closed, is_archived, version,
+        source_serial, main_teacher, teachers, enrollment_total, enrollment_male, enrollment_female,
+        remarks, chinese_summary, english_summary,
+        old_main_teacher_code, old_subject_code, old_schedule_code, old_schedule_name, old_teacher_codes,
         departments!inner(department_code, department_name),
         course_meetings(id, weekday, periods, periods_text, weeks, weeks_text, classroom)
     `;
@@ -293,43 +392,128 @@ function createSupabaseCoursesStore(): CoursesStore {
         return data ?? [];
     };
 
+    const isCacheFresh = async <T extends { revision: number; checkedAt: number; expiresAt: number }>(entry: T | undefined | null): Promise<boolean> => {
+        const now = Date.now();
+        if (!entry || entry.expiresAt <= now) return false;
+        if ((now - entry.checkedAt) < REV_RECHECK_MS) return true;
+        const liveRev = await getRevision().catch(() => entry.revision);
+        if (liveRev === entry.revision) {
+            entry.checkedAt = now;
+            return true;
+        }
+        return false;
+    };
+
+    const normalizeDetailRow = (raw: Record<string, unknown>): Record<string, unknown> => ({
+        id: String(raw.id),
+        ...(raw.source_serial ? { source_serial: String(raw.source_serial) } : {}),
+        ...(raw.chinese_summary ? { chinese_summary: String(raw.chinese_summary) } : {}),
+        ...(raw.english_summary ? { english_summary: String(raw.english_summary) } : {}),
+        ...(raw.old_main_teacher_code ? { old_main_teacher_code: String(raw.old_main_teacher_code) } : {}),
+        ...(raw.old_subject_code ? { old_subject_code: String(raw.old_subject_code) } : {}),
+        ...(raw.old_schedule_code ? { old_schedule_code: String(raw.old_schedule_code) } : {}),
+        ...(raw.old_schedule_name ? { old_schedule_name: String(raw.old_schedule_name) } : {}),
+        ...(raw.old_teacher_codes ? { old_teacher_codes: String(raw.old_teacher_codes) } : {}),
+    });
+
     return {
         getCatalogRevision: getRevision,
         getDepartments: getDepts,
         async getCatalogOptions() {
-            const now = Date.now();
-            if (optionsCache && optionsCache.expiresAt > now) {
-                return optionsCache.payload;
+            if (await isCacheFresh(optionsCache)) {
+                return optionsCache!.payload;
             }
             const client = getServiceClient();
             const { data, error } = await client.rpc('rpc_get_catalog_options');
             if (error) throw error;
+            const now = Date.now();
             const payload = data as CatalogOptionsPayload;
-            optionsCache = { revision: payload.catalogRevision, expiresAt: now + CACHE_TTL_MS, payload };
+            optionsCache = { revision: payload.catalogRevision, checkedAt: now, expiresAt: now + CACHE_TTL_MS, payload };
             return payload;
         },
-        async getPublishedCourses(semester?: string) {
-            const key = semester || 'ALL';
-            const now = Date.now();
-            const cached = semesterCache.get(key);
-            if (cached && cached.expiresAt > now) {
-                return cached.courses;
+        async getSemesterBundle(semester: string, includeDetails = false) {
+            const cacheKey = `${semester}:${includeDetails ? 'full' : 'lite'}`;
+            const cached = semesterCache.get(cacheKey);
+            if (await isCacheFresh(cached)) {
+                return { courses: cached!.courses, catalogRevision: cached!.revision };
             }
             const client = getServiceClient();
-            const [{ data: revData, error: revErr }, { data, error }] = await Promise.all([
+            const [{ data: revData, error: revErr }, rpcRes] = await Promise.all([
                 client.from('catalog_state').select('revision').eq('id', 1).single(),
-                client.rpc('rpc_get_semester_courses', { p_semester: semester || null }),
+                client.rpc('rpc_get_semester_courses', {
+                    p_semester: semester || null,
+                    p_include_details: includeDetails,
+                }),
             ]);
             if (revErr) throw revErr;
-            if (error) throw error;
+            if (rpcRes.error) throw rpcRes.error;
+            const rawList = rpcRes.data;
+            const now = Date.now();
             const revision = Number(revData.revision);
-            const rows = (Array.isArray(data) ? data : []).map(r => normalizeRow(r as Record<string, unknown>));
-            semesterCache.set(key, { revision, expiresAt: now + CACHE_TTL_MS, courses: rows });
-            return rows;
+            const rows = (Array.isArray(rawList) ? rawList : []).map(r => normalizeRow(r as Record<string, unknown>));
+            semesterCache.set(cacheKey, { revision, checkedAt: now, expiresAt: now + CACHE_TTL_MS, courses: rows });
+            return { courses: rows, catalogRevision: revision };
+        },
+        async getSemesterDetails(semester: string) {
+            const cached = detailsCache.get(semester);
+            if (await isCacheFresh(cached)) {
+                return { details: cached!.details, catalogRevision: cached!.revision };
+            }
+            const fullCached = semesterCache.get(`${semester}:full`);
+            if (await isCacheFresh(fullCached)) {
+                const details = compactDetailsCourses(fullCached!.courses);
+                const byId = new Map(details.map(d => [String(d.id), d]));
+                detailsCache.set(semester, { revision: fullCached!.revision, checkedAt: Date.now(), expiresAt: Date.now() + CACHE_TTL_MS, details, byId });
+                return { details, catalogRevision: fullCached!.revision };
+            }
+
+            const client = getServiceClient();
+            const [revision, rpcRes] = await Promise.all([
+                getRevision(),
+                client.rpc('rpc_get_semester_course_details', { p_semester: semester }),
+            ]);
+
+            if (rpcRes.error) throw rpcRes.error;
+            const details = (Array.isArray(rpcRes.data) ? rpcRes.data : [])
+                .map(r => normalizeDetailRow(r as Record<string, unknown>));
+            const finalRev = revision;
+            const byId = new Map(details.map(d => [String(d.id), d]));
+            const now = Date.now();
+            detailsCache.set(semester, { revision: finalRev, checkedAt: now, expiresAt: now + CACHE_TTL_MS, details, byId });
+            return { details, catalogRevision: finalRev };
+        },
+        async getPublishedCourses(semester?: string, includeDetails = true) {
+            const bundle = await this.getSemesterBundle!(semester || '', includeDetails);
+            return bundle.courses;
         },
         async getCourseByIdOrKey(idOrKey: string) {
+            const isUuid = UUID_PATTERN.test(idOrKey);
+            const now = Date.now();
+            if (isUuid) {
+                for (const [key, entry] of semesterCache.entries()) {
+                    if (entry.expiresAt <= now) continue;
+                    const hit = entry.courses.find(c => c.id === idOrKey);
+                    if (!hit) continue;
+                    if (key.endsWith(':full')) return hit;
+                    const det = detailsCache.get(hit.semester);
+                    if (det && det.expiresAt > now) {
+                        const d = det.byId.get(idOrKey);
+                        return {
+                            ...hit,
+                            source_serial: String(d?.source_serial ?? ''),
+                            chinese_summary: String(d?.chinese_summary ?? ''),
+                            english_summary: String(d?.english_summary ?? ''),
+                            old_main_teacher_code: String(d?.old_main_teacher_code ?? ''),
+                            old_subject_code: String(d?.old_subject_code ?? ''),
+                            old_schedule_code: String(d?.old_schedule_code ?? ''),
+                            old_schedule_name: String(d?.old_schedule_name ?? ''),
+                            old_teacher_codes: String(d?.old_teacher_codes ?? ''),
+                        };
+                    }
+                }
+            }
             const client = getServiceClient();
-            const col = UUID_PATTERN.test(idOrKey) ? 'id' : 'course_key';
+            const col = isUuid ? 'id' : 'course_key';
             const { data, error } = await client
                 .from('courses')
                 .select(selectColumns)
@@ -357,21 +541,34 @@ export function createCoursesHandler(
         const path = extractSubPath(req, 'courses');
 
         if (path === '/options') {
+            const includeLatest = url.searchParams.get('includeLatestBundle') === '1';
+            let payload: CatalogOptionsPayload;
             if (store.getCatalogOptions) {
-                const payload = await store.getCatalogOptions();
-                return jsonOk(payload, requestId, corsHeaders);
+                payload = await store.getCatalogOptions();
+            } else {
+                const [catalogRevision, departments, courses] = await Promise.all([
+                    store.getCatalogRevision(),
+                    store.getDepartments(),
+                    store.getPublishedCourses(undefined, false),
+                ]);
+                const meetings = courses.flatMap(c => c.meetings);
+                payload = buildOptionsFromCourses(catalogRevision, departments, courses, meetings);
             }
-            const [catalogRevision, departments, courses] = await Promise.all([
-                store.getCatalogRevision(),
-                store.getDepartments(),
-                store.getPublishedCourses(),
-            ]);
-            const meetings = courses.flatMap(c => c.meetings);
-            return jsonOk(
-                buildOptionsFromCourses(catalogRevision, departments, courses, meetings),
-                requestId,
-                corsHeaders,
-            );
+            if (includeLatest && payload.semesters?.length) {
+                const latestSem = payload.semesters[0];
+                const bundle = store.getSemesterBundle
+                    ? await store.getSemesterBundle(latestSem, false)
+                    : { courses: await store.getPublishedCourses(latestSem, false), catalogRevision: payload.catalogRevision };
+                return jsonOk({
+                    ...payload,
+                    latestBundle: {
+                        semester: latestSem,
+                        compact: true,
+                        courses: compactBundleCourses(bundle.courses),
+                    },
+                }, requestId, corsHeaders);
+            }
+            return jsonOk(payload, requestId, corsHeaders);
         }
 
         if (path === '/bundle') {
@@ -379,10 +576,32 @@ export function createCoursesHandler(
             if (!TERM_PATTERN.test(semester)) {
                 throw new HttpError(422, 'INVALID_SEMESTER', '載入學期快取須指定有效學期代碼');
             }
-            const courses = await store.getPublishedCourses(semester);
-            const catalogRevision = await store.getCatalogRevision().catch(() => 1);
-            return jsonOk(courses, requestId, corsHeaders, {
-                meta: { semester, total: courses.length, catalogRevision },
+            const detailsOnly = url.searchParams.get('detailsOnly') === '1';
+            if (detailsOnly) {
+                const payload = store.getSemesterDetails
+                    ? await store.getSemesterDetails(semester)
+                    : {
+                        details: compactDetailsCourses(
+                            store.getSemesterBundle
+                                ? (await store.getSemesterBundle(semester, true)).courses
+                                : await store.getPublishedCourses(semester, true),
+                        ),
+                        catalogRevision: await store.getCatalogRevision().catch(() => 1),
+                    };
+                return jsonOk(payload.details, requestId, corsHeaders, {
+                    meta: { semester, total: payload.details.length, catalogRevision: payload.catalogRevision, detailsOnly: true },
+                });
+            }
+            const compact = url.searchParams.get('compact') === '1';
+            const details = url.searchParams.get('details') === '1';
+            const bundle = store.getSemesterBundle
+                ? await store.getSemesterBundle(semester, details)
+                : {
+                    courses: await store.getPublishedCourses(semester, details),
+                    catalogRevision: await store.getCatalogRevision().catch(() => 1),
+                };
+            return jsonOk(compact ? compactBundleCourses(bundle.courses) : bundle.courses, requestId, corsHeaders, {
+                meta: { semester, total: bundle.courses.length, catalogRevision: bundle.catalogRevision, compact },
             });
         }
 
@@ -390,7 +609,7 @@ export function createCoursesHandler(
             const params = parseCourseQueryParams(url);
             const [catalogRevision, rawCourses] = await Promise.all([
                 store.getCatalogRevision(),
-                store.getPublishedCourses(params.semester || undefined),
+                store.getPublishedCourses(params.semester || undefined, true),
             ]);
             const filtered = filterAndSortCourses(rawCourses, params);
             if (filtered.length > MAX_EXPORT_ROWS) {
@@ -409,7 +628,7 @@ export function createCoursesHandler(
             const params = parseCourseQueryParams(url);
             const [catalogRevision, rawCourses] = await Promise.all([
                 store.getCatalogRevision(),
-                store.getPublishedCourses(params.semester || undefined),
+                store.getPublishedCourses(params.semester || undefined, false),
             ]);
             const filtered = filterAndSortCourses(rawCourses, params);
             const total = filtered.length;

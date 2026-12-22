@@ -3,7 +3,6 @@
     .page-container { padding: 18px 16px 32px; }
     .header-inner { gap: 8px 14px; }
     .university { width: 100%; }
-    .public-note { max-width: 100%; }
     .basic-search { grid-template-columns: repeat(2, minmax(0, 1fr)) 190px; }
     .basic-search > label { grid-template-columns: 125px minmax(0, 1fr); gap: 8px; }
     .schedule-heading { flex-wrap: wrap; }
@@ -33,13 +32,10 @@
     .university { font-size: 17px; }
     .page-nav { width: 100%; margin: 0; gap: 6px; }
     .nav-button { padding: 7px 9px; font-size: 18px; white-space: normal; }
-    .public-note { font-size: 17px; }
     .page-container { padding: 16px 12px 28px; min-height: calc(100vh - 220px); }
     .page-heading { flex-wrap: wrap; gap: 10px; padding: 10px 12px; margin-bottom: 14px; }
     .page-heading h1 { font-size: 28px; }
     .page-heading p { font-size: 18px; }
-    .dataset-badge { white-space: normal; }
-    .source-select { grid-template-columns: 1fr; gap: 6px; padding: 10px; }
     .basic-search { grid-template-columns: 1fr; }
     .basic-search > label { grid-column: auto; border-right: 0; padding: 10px; }
     .basic-search > label:last-of-type { grid-column: auto; }
@@ -59,13 +55,11 @@
     .result-target select { flex: 1; min-width: 0; width: 100%; }
     .result-target > .button { font-size: 18px; padding: 7px 10px; }
     .course-card { padding: 12px; }
-    .card-title { flex-wrap: wrap; gap: 8px; }
     .card-actions { gap: 8px; }
     .card-actions .button { font-size: 18px; padding: 7px 10px; }
     .empty-state { padding: 20px 12px; }
     .empty-state.initial { padding-left: 0; padding-right: 0; }
     .results-pager { flex-wrap: wrap; font-size: 18px; }
-    .storage-note { line-height: 1.7; }
     .plan-toolbar { padding: 12px; }
     .plan-management { width: 100%; gap: 8px; flex-wrap: wrap; }
     .plan-management .button { padding: 7px 10px; flex: 1; font-size: 18px; }
@@ -86,7 +80,6 @@
     .facts { grid-template-columns: 1fr; }
     .fact { grid-template-columns: 125px minmax(0, 1fr); }
     .fact dd { font-size: 18px; }
-    .detail-sidebar { padding: 12px; }
     .dialog-actions { flex-wrap: wrap; padding: 12px; }
     .dialog-actions > span { width: 100%; }
     .detail-dialog .dialog-actions .button { width: 100%; }

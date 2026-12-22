@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { countBySemester } from '../frontend/js/core/course-schema.mjs';
-import { LEGACY_XLS_TEMPLATE } from '../frontend/js/core/xls-template.mjs';
+import { COURSE_XLS_TEMPLATE } from '../frontend/js/core/xls-template.mjs';
 import { publishedCourses, validateCatalogDocument } from '../frontend/js/core/catalog-validator.mjs';
 
 export function validateCatalogSnapshot(catalog, legacyCourses = []) {
@@ -10,8 +10,8 @@ export function validateCatalogSnapshot(catalog, legacyCourses = []) {
     if (!catalog.departments || !Object.keys(catalog.departments).length) {
         throw new Error('發佈目錄缺少系所名稱對照。');
     }
-    if (!isDeepStrictEqual(catalog.excel, LEGACY_XLS_TEMPLATE)) {
-        throw new Error('XLS 範本必須保留原 31 欄及欄寬配置。');
+    if (!isDeepStrictEqual(catalog.excel, COURSE_XLS_TEMPLATE)) {
+        throw new Error('XLS 範本必須保留完整 32 欄及欄寬配置。');
     }
     const ids = new Set(catalog.courses.map(({ id }) => id));
     if (legacyCourses.some(({ id }) => !ids.has(id))) {

@@ -1,11 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { pathToFileURL } from 'node:url';
-
-function requiredEnv(name) {
-    const value = process.env[name]?.trim();
-    if (!value) throw new Error(`缺少必要環境變數：${name}（請透過受控環境注入，絕不可寫死於程式碼）`);
-    return value;
-}
+import { loadLocalEnv, requiredEnv } from './lib/env.mjs';
 
 async function findUserByEmail(supabase, email) {
     const target = email.toLowerCase();
@@ -43,6 +38,7 @@ async function ensureAuthUser(supabase, { email, password, fullName, accountId }
 }
 
 export async function provisionDemoAccounts() {
+    await loadLocalEnv();
     const supabaseUrl = requiredEnv('SUPABASE_URL');
     const serviceRoleKey = requiredEnv('SUPABASE_SERVICE_ROLE_KEY');
     const studentEmail = requiredEnv('DEMO_STUDENT_EMAIL');

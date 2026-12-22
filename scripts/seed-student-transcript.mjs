@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
+import { loadLocalEnv, requiredEnv } from './lib/env.mjs';
 
 export const STUDENT_TRANSCRIPT_ROWS = [
     // 113 學年第 1 學期 (實得 18 學分)
@@ -56,26 +57,27 @@ export const STUDENT_TRANSCRIPT_ROWS = [
     { semester: '1142', course_type: 'elective', course_category: 'major_elective', course_code: '22140013101', course_name: '網路程式設計', credits: 3, grade: '98' },
 ];
 
-function requiredEnv(name) {
-    const val = process.env[name]?.trim();
-    if (!val) throw new Error(`缺少環境變數：${name}`);
-    return val;
-}
-
 export async function seedStudentTranscript({
-    studentAccountId = process.env.STUDENT_ACCOUNT_ID || '132214221',
-    adminAccountId = process.env.ADMIN_ACCOUNT_ID || 'adm_classpro',
+    studentAccountId,
+    adminAccountId,
 } = {}) {
+    await loadLocalEnv();
+    const resolvedStudentId = (studentAccountId || process.env.STUDENT_ACCOUNT_ID || process.env.DEMO_STUDENT_ACCOUNT_ID || '').trim();
+    const resolvedAdminId = (adminAccountId || process.env.ADMIN_ACCOUNT_ID || process.env.DEMO_ADMIN_ACCOUNT_ID || '').trim();
+    if (!resolvedStudentId || !resolvedAdminId) {
+        throw new Error('缺少學生或管理員帳號參數，請設定 STUDENT_ACCOUNT_ID（或 DEMO_STUDENT_ACCOUNT_ID）與 ADMIN_ACCOUNT_ID（或 DEMO_ADMIN_ACCOUNT_ID）。');
+    }
+
     const supabase = createClient(requiredEnv('SUPABASE_URL'), requiredEnv('SUPABASE_SERVICE_ROLE_KEY'), {
         auth: { autoRefreshToken: false, persistSession: false },
     });
 
     const [{ data: stu, error: stuErr }, { data: adm, error: admErr }] = await Promise.all([
-        supabase.from('profiles').select('id, account_id').eq('account_id', studentAccountId).single(),
-        supabase.from('profiles').select('id, account_id').eq('account_id', adminAccountId).single(),
+        supabase.from('profiles').select('id, account_id').eq('account_id', resolvedStudentId).single(),
+        supabase.from('profiles').select('id, account_id').eq('account_id', resolvedAdminId).single(),
     ]);
-    if (stuErr || !stu) throw new Error(`找不到學生帳號：${studentAccountId}`);
-    if (admErr || !adm) throw new Error(`找不到管理員帳號：${adminAccountId}`);
+    if (stuErr || !stu) throw new Error(`找不到學生帳號：${resolvedStudentId}`);
+    if (admErr || !adm) throw new Error(`找不到管理員帳號：${resolvedAdminId}`);
 
     // 先取得目前該生未作廢的紀錄，避免重跑重複或衝突
     const { data: existingRows, error: exErr } = await supabase
@@ -114,7 +116,7 @@ export async function seedStudentTranscript({
         else inserted += 1;
     }
 
-    return { studentAccountId, total: STUDENT_TRANSCRIPT_ROWS.length, inserted, updated };
+    return { studentAccountId: resolvedStudentId, total: STUDENT_TRANSCRIPT_ROWS.length, inserted, updated };
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

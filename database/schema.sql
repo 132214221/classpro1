@@ -1,7 +1,6 @@
 -- =============================================================================
--- 北護課程查詢系統 (classpro) - Database Schema Migration 0001
+-- 北護課程查詢系統 (classpro) - Database Schema, Triggers & Transactional RPCs
 -- 適用：Supabase PostgreSQL 15+ / 16
--- 注意：本檔包含完整資料表、外鍵、索引、檢查約束與觸發器
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -75,6 +74,7 @@ CREATE TABLE IF NOT EXISTS public.departments (
 
 CREATE INDEX IF NOT EXISTS idx_departments_name ON public.departments (department_name);
 
+DROP TRIGGER IF EXISTS tr_departments_updated_at ON public.departments;
 CREATE TRIGGER tr_departments_updated_at
     BEFORE UPDATE ON public.departments
     FOR EACH ROW EXECUTE FUNCTION public.tg_touch_updated_at();
@@ -85,6 +85,7 @@ CREATE TRIGGER tr_departments_updated_at
 CREATE TABLE IF NOT EXISTS public.profiles (
     id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
     email text NOT NULL UNIQUE CHECK (length(trim(email)) BETWEEN 3 AND 254),
+    account_id text NULL CONSTRAINT chk_profiles_account_id_format CHECK (account_id IS NULL OR account_id ~ '^[A-Za-z0-9_.-]{4,32}$'),
     full_name text NOT NULL DEFAULT '' CHECK (length(full_name) <= 80),
     role text NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'admin')),
     department_id uuid NULL REFERENCES public.departments(id) ON DELETE RESTRICT,
@@ -95,9 +96,13 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_profiles_account_id_ci
+    ON public.profiles (lower(account_id))
+    WHERE account_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_profiles_role_active ON public.profiles (role, is_active);
 CREATE INDEX IF NOT EXISTS idx_profiles_dept_year ON public.profiles (department_id, admission_year);
 
+DROP TRIGGER IF EXISTS tr_profiles_bump_version ON public.profiles;
 CREATE TRIGGER tr_profiles_bump_version
     BEFORE UPDATE ON public.profiles
     FOR EACH ROW EXECUTE FUNCTION public.tg_bump_version();
@@ -116,6 +121,7 @@ CREATE TABLE IF NOT EXISTS public.course_subjects (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+DROP TRIGGER IF EXISTS tr_course_subjects_updated_at ON public.course_subjects;
 CREATE TRIGGER tr_course_subjects_updated_at
     BEFORE UPDATE ON public.course_subjects
     FOR EACH ROW EXECUTE FUNCTION public.tg_touch_updated_at();
@@ -165,6 +171,20 @@ CREATE TABLE IF NOT EXISTS public.courses (
     class_group text NOT NULL CHECK (length(trim(class_group)) BETWEEN 1 AND 24),
     is_closed boolean NOT NULL DEFAULT false,
     is_archived boolean NOT NULL DEFAULT false,
+    source_serial text NOT NULL DEFAULT '' CHECK (length(source_serial) <= 24),
+    main_teacher text NOT NULL DEFAULT '' CHECK (length(main_teacher) <= 120),
+    teachers text NOT NULL DEFAULT '' CHECK (length(teachers) <= 1000),
+    enrollment_total integer NOT NULL DEFAULT 0 CHECK (enrollment_total >= 0),
+    enrollment_male integer NOT NULL DEFAULT 0 CHECK (enrollment_male >= 0),
+    enrollment_female integer NOT NULL DEFAULT 0 CHECK (enrollment_female >= 0),
+    remarks text NOT NULL DEFAULT '' CHECK (length(remarks) <= 2000),
+    chinese_summary text NOT NULL DEFAULT '' CHECK (length(chinese_summary) <= 8000),
+    english_summary text NOT NULL DEFAULT '' CHECK (length(english_summary) <= 8000),
+    old_main_teacher_code text NOT NULL DEFAULT '' CHECK (length(old_main_teacher_code) <= 40),
+    old_subject_code text NOT NULL DEFAULT '' CHECK (length(old_subject_code) <= 40),
+    old_schedule_code text NOT NULL DEFAULT '' CHECK (length(old_schedule_code) <= 40),
+    old_schedule_name text NOT NULL DEFAULT '' CHECK (length(old_schedule_name) <= 80),
+    old_teacher_codes text NOT NULL DEFAULT '' CHECK (length(old_teacher_codes) <= 1000),
     version bigint NOT NULL DEFAULT 1,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
@@ -180,11 +200,17 @@ CREATE INDEX IF NOT EXISTS idx_courses_full_code ON public.courses (full_code);
 CREATE INDEX IF NOT EXISTS idx_courses_subject_id ON public.courses (subject_id);
 CREATE INDEX IF NOT EXISTS idx_courses_name_trgm ON public.courses USING gin (course_name gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_courses_english_trgm ON public.courses USING gin (english_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_courses_full_code_trgm ON public.courses USING gin (full_code gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_courses_course_code_trgm ON public.courses USING gin (course_code gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_courses_main_teacher_trgm ON public.courses USING gin (main_teacher gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_courses_teachers_trgm ON public.courses USING gin (teachers gin_trgm_ops);
 
+DROP TRIGGER IF EXISTS tr_courses_bump_version ON public.courses;
 CREATE TRIGGER tr_courses_bump_version
     BEFORE UPDATE ON public.courses
     FOR EACH ROW EXECUTE FUNCTION public.tg_bump_version();
 
+DROP TRIGGER IF EXISTS tr_courses_catalog_bump ON public.courses;
 CREATE TRIGGER tr_courses_catalog_bump
     AFTER INSERT OR UPDATE OR DELETE ON public.courses
     FOR EACH STATEMENT EXECUTE FUNCTION public.tg_increment_catalog_state();
@@ -237,14 +263,17 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS tr_course_meetings_validate ON public.course_meetings;
 CREATE TRIGGER tr_course_meetings_validate
     BEFORE INSERT OR UPDATE ON public.course_meetings
     FOR EACH ROW EXECUTE FUNCTION public.tg_validate_meeting_arrays();
 
+DROP TRIGGER IF EXISTS tr_course_meetings_updated_at ON public.course_meetings;
 CREATE TRIGGER tr_course_meetings_updated_at
     BEFORE UPDATE ON public.course_meetings
     FOR EACH ROW EXECUTE FUNCTION public.tg_touch_updated_at();
 
+DROP TRIGGER IF EXISTS tr_course_meetings_catalog_bump ON public.course_meetings;
 CREATE TRIGGER tr_course_meetings_catalog_bump
     AFTER INSERT OR UPDATE OR DELETE ON public.course_meetings
     FOR EACH STATEMENT EXECUTE FUNCTION public.tg_increment_catalog_state();
@@ -278,6 +307,7 @@ CREATE TABLE IF NOT EXISTS public.timetables (
 
 CREATE INDEX IF NOT EXISTS idx_timetables_user_updated ON public.timetables (user_id, updated_at DESC);
 
+DROP TRIGGER IF EXISTS tr_timetables_bump_version ON public.timetables;
 CREATE TRIGGER tr_timetables_bump_version
     BEFORE UPDATE ON public.timetables
     FOR EACH ROW EXECUTE FUNCTION public.tg_bump_version();
@@ -298,47 +328,8 @@ CREATE TABLE IF NOT EXISTS public.timetable_courses (
 CREATE INDEX IF NOT EXISTS idx_timetable_courses_course ON public.timetable_courses (course_id);
 
 -- -----------------------------------------------------------------------------
--- 9. 學生修課申報表 (student_course_submissions)
---    學生自行填報之資料，須經管理員審核確認後方得寫入正式修課紀錄
--- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.student_course_submissions (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-    course_id uuid NULL REFERENCES public.courses(id) ON DELETE SET NULL,
-    course_name text NOT NULL CHECK (length(trim(course_name)) BETWEEN 1 AND 120),
-    course_code text NOT NULL CHECK (course_code ~ '^[A-Z0-9-]+$' AND length(course_code) <= 24),
-    semester text NOT NULL CHECK (semester ~ '^[0-9]{3}[12]$'),
-    credits numeric(5,2) NOT NULL CHECK (credits >= 0 AND credits <= 30),
-    course_type text NOT NULL CHECK (course_type IN ('required', 'elective')),
-    course_category text NOT NULL DEFAULT 'major_elective'
-        CHECK (course_category IN ('general_required', 'university_mandatory', 'department_mandatory', 'major_required', 'general_elective', 'major_elective', 'other')),
-    grade text NOT NULL DEFAULT '' CHECK (length(grade) <= 20),
-    claimed_status text NOT NULL DEFAULT 'passed' CHECK (claimed_status IN ('passed', 'failed')),
-    student_note text NOT NULL DEFAULT '' CHECK (length(student_note) <= 400),
-    review_status text NOT NULL DEFAULT 'pending' CHECK (review_status IN ('pending', 'approved', 'rejected')),
-    reviewed_by uuid NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
-    reviewed_at timestamptz NULL,
-    review_note text NOT NULL DEFAULT '' CHECK (length(review_note) <= 400),
-    supersedes_id uuid NULL REFERENCES public.student_course_submissions(id) ON DELETE SET NULL,
-    version bigint NOT NULL DEFAULT 1,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT chk_submission_review_consistency CHECK (
-        (review_status = 'pending' AND reviewed_by IS NULL AND reviewed_at IS NULL)
-        OR (review_status IN ('approved', 'rejected') AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
-    )
-);
-
-CREATE INDEX IF NOT EXISTS idx_submissions_user_created ON public.student_course_submissions (user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_submissions_status_created ON public.student_course_submissions (review_status, created_at DESC);
-
-CREATE TRIGGER tr_submissions_bump_version
-    BEFORE UPDATE ON public.student_course_submissions
-    FOR EACH ROW EXECUTE FUNCTION public.tg_bump_version();
-
--- -----------------------------------------------------------------------------
--- 10. 正式歷年修課紀錄表 (completed_courses)
---     僅管理員新增、修改、作廢或經審核申報核可後建立
+-- 9. 正式歷年修課紀錄表 (completed_courses)
+--    僅管理員新增、修改或作廢（學生端唯讀）
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.completed_courses (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -356,7 +347,6 @@ CREATE TABLE IF NOT EXISTS public.completed_courses (
     grade text NOT NULL DEFAULT '' CHECK (length(grade) <= 20),
     status text NOT NULL CHECK (status IN ('passed', 'failed')),
     verified_by uuid NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
-    source_submission_id uuid NULL UNIQUE REFERENCES public.student_course_submissions(id) ON DELETE RESTRICT,
     voided_at timestamptz NULL,
     voided_by uuid NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
     void_reason text NOT NULL DEFAULT '' CHECK (length(void_reason) <= 300),
@@ -375,12 +365,13 @@ CREATE INDEX IF NOT EXISTS idx_completed_user_active
 
 CREATE INDEX IF NOT EXISTS idx_completed_subject ON public.completed_courses (user_id, subject_id);
 
+DROP TRIGGER IF EXISTS tr_completed_courses_bump_version ON public.completed_courses;
 CREATE TRIGGER tr_completed_courses_bump_version
     BEFORE UPDATE ON public.completed_courses
     FOR EACH ROW EXECUTE FUNCTION public.tg_bump_version();
 
 -- -----------------------------------------------------------------------------
--- 11. 畢業學分門檻表 (graduation_requirements)
+-- 10. 畢業學分門檻表 (graduation_requirements)
 --     依系所 + 入學年度設定不同門檻，不寫死 128 學分，支援通識/校定/系定/專業選修擴充
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.graduation_requirements (
@@ -409,12 +400,13 @@ CREATE TABLE IF NOT EXISTS public.graduation_requirements (
 CREATE INDEX IF NOT EXISTS idx_grad_req_lookup
     ON public.graduation_requirements (department_id, admission_year, is_active);
 
+DROP TRIGGER IF EXISTS tr_grad_req_bump_version ON public.graduation_requirements;
 CREATE TRIGGER tr_grad_req_bump_version
     BEFORE UPDATE ON public.graduation_requirements
     FOR EACH ROW EXECUTE FUNCTION public.tg_bump_version();
 
 -- -----------------------------------------------------------------------------
--- 12. 系統審計日誌表 (audit_logs)
+-- 11. 系統審計日誌表 (audit_logs)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.audit_logs (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -434,7 +426,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON public.audit_logs (actor_id, 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_target ON public.audit_logs (target_table, target_id);
 
 -- -----------------------------------------------------------------------------
--- 13. 課程試算表批次匯入預覽暫存 (catalog_import_batches, catalog_import_rows)
+-- 12. 課程試算表批次匯入預覽暫存 (catalog_import_batches, catalog_import_rows)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.catalog_import_batches (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -465,8 +457,7 @@ CREATE TABLE IF NOT EXISTS public.catalog_import_rows (
 );
 
 -- =============================================================================
--- 北護課程查詢系統 (classpro) - Transactional RPCs & Auth Trigger Migration 0003
--- 適用：Supabase PostgreSQL 15+ / 16
+-- Transactional RPCs & Auth Trigger
 -- 注意：所有權限與狀態寫入皆在單一交易內重驗身分與鎖定，不信任前端傳值
 -- =============================================================================
 
@@ -481,12 +472,14 @@ SET search_path = public, auth, pg_temp
 AS $$
 DECLARE
     v_full_name text;
+    v_account_id text := NULL;
     v_dept_id uuid := NULL;
     v_dept_code text;
     v_admission_year smallint := NULL;
     v_year_text text;
 BEGIN
     v_full_name := left(trim(coalesce(NEW.raw_user_meta_data ->> 'full_name', '')), 80);
+    v_account_id := nullif(trim(coalesce(NEW.raw_user_meta_data ->> 'account_id', '')), '');
     v_dept_code := nullif(trim(coalesce(NEW.raw_user_meta_data ->> 'department_code', '')), '');
     v_year_text := nullif(trim(coalesce(NEW.raw_user_meta_data ->> 'admission_year', '')), '');
 
@@ -504,10 +497,11 @@ BEGIN
     END IF;
 
     -- 無論註冊 metadata 帶入任何 role，一律強制設為 student
-    INSERT INTO public.profiles (id, email, full_name, role, department_id, admission_year, is_active)
+    INSERT INTO public.profiles (id, email, account_id, full_name, role, department_id, admission_year, is_active)
     VALUES (
         NEW.id,
         coalesce(NEW.email, ''),
+        v_account_id,
         v_full_name,
         'student',
         v_dept_id,
@@ -613,6 +607,7 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
     v_user_active boolean;
+    v_user_role text;
     v_timetable public.timetables%ROWTYPE;
     v_course public.courses%ROWTYPE;
     v_conflict_name text;
@@ -620,12 +615,16 @@ DECLARE
     v_conflict_periods smallint[];
     v_conflict_weeks smallint[];
 BEGIN
-    SELECT is_active INTO v_user_active
+    SELECT is_active, role INTO v_user_active, v_user_role
     FROM public.profiles
     WHERE id = p_user_id;
 
     IF v_user_active IS DISTINCT FROM true THEN
         RAISE EXCEPTION 'AUTH_INACTIVE: 帳號未啟用或不存在' USING ERRCODE = 'P0001';
+    END IF;
+
+    IF v_user_role IS DISTINCT FROM 'student' THEN
+        RAISE EXCEPTION 'STUDENT_REQUIRED: 預排課表功能僅限學生帳號使用' USING ERRCODE = 'P0001';
     END IF;
 
     -- 先鎖定目標課程避免與課程編輯並發競爭，再鎖定課表
@@ -707,140 +706,18 @@ END;
 $$;
 
 -- -----------------------------------------------------------------------------
--- 5. 管理員審核學生修課申報交易 RPC（核可時原子寫入 completed_courses 與 audit_logs）
--- -----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.rpc_review_submission(
-    p_admin_id uuid,
-    p_submission_id uuid,
-    p_decision text,
-    p_review_note text DEFAULT '',
-    p_expected_version bigint DEFAULT NULL,
-    p_course_code text DEFAULT NULL,
-    p_course_name text DEFAULT NULL,
-    p_credits numeric DEFAULT NULL,
-    p_course_type text DEFAULT NULL,
-    p_course_category text DEFAULT NULL,
-    p_grade text DEFAULT NULL,
-    p_status text DEFAULT NULL,
-    p_request_id uuid DEFAULT NULL
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-DECLARE
-    v_admin public.profiles%ROWTYPE;
-    v_sub public.student_course_submissions%ROWTYPE;
-    v_subject_id uuid;
-    v_completed_id uuid := NULL;
-    v_final_code text;
-    v_final_name text;
-    v_final_credits numeric(5,2);
-    v_final_type text;
-    v_final_category text;
-    v_final_grade text;
-    v_final_status text;
-BEGIN
-    PERFORM set_config('app.admin_context', 'on', true);
-
-    SELECT * INTO v_admin
-    FROM public.profiles
-    WHERE id = p_admin_id;
-
-    IF NOT FOUND OR v_admin.role <> 'admin' OR NOT v_admin.is_active THEN
-        RAISE EXCEPTION 'FORBIDDEN: 僅啟用中之管理員可審核修課申報' USING ERRCODE = 'P0001';
-    END IF;
-
-    IF p_decision NOT IN ('approved', 'rejected') THEN
-        RAISE EXCEPTION 'INVALID_DECISION: 審核結果須為 approved 或 rejected' USING ERRCODE = 'P0001';
-    END IF;
-
-    SELECT * INTO v_sub
-    FROM public.student_course_submissions
-    WHERE id = p_submission_id
-    FOR UPDATE;
-
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'SUBMISSION_NOT_FOUND: 找不到該筆修課申報資料' USING ERRCODE = 'P0001';
-    END IF;
-
-    IF p_expected_version IS NOT NULL AND v_sub.version <> p_expected_version THEN
-        RAISE EXCEPTION 'VERSION_CONFLICT: 申報資料已被其他操作更新，請重新整理後再試' USING ERRCODE = 'P0001';
-    END IF;
-
-    IF v_sub.review_status <> 'pending' THEN
-        RAISE EXCEPTION 'ALREADY_REVIEWED: 此筆申報已完成審核，不可重複處理' USING ERRCODE = 'P0001';
-    END IF;
-
-    IF p_decision = 'rejected' AND length(trim(coalesce(p_review_note, ''))) = 0 THEN
-        RAISE EXCEPTION 'REVIEW_NOTE_REQUIRED: 退回申報時必須填寫原因說明' USING ERRCODE = 'P0001';
-    END IF;
-
-    UPDATE public.student_course_submissions
-    SET review_status = p_decision,
-        reviewed_by = p_admin_id,
-        reviewed_at = now(),
-        review_note = trim(coalesce(p_review_note, ''))
-    WHERE id = p_submission_id;
-
-    IF p_decision = 'approved' THEN
-        v_final_code := upper(trim(coalesce(p_course_code, v_sub.course_code)));
-        v_final_name := trim(coalesce(p_course_name, v_sub.course_name));
-        v_final_credits := coalesce(p_credits, v_sub.credits);
-        v_final_type := coalesce(p_course_type, v_sub.course_type);
-        v_final_category := coalesce(p_course_category, v_sub.course_category);
-        v_final_grade := trim(coalesce(p_grade, v_sub.grade));
-        v_final_status := coalesce(p_status, v_sub.claimed_status);
-
-        v_subject_id := public.resolve_course_subject(v_final_code, v_final_name);
-
-        INSERT INTO public.completed_courses (
-            user_id, course_id, subject_id, course_code, course_name,
-            semester, attempt_key, credits, course_type, course_category,
-            grade, status, verified_by, source_submission_id
-        ) VALUES (
-            v_sub.user_id, v_sub.course_id, v_subject_id, v_final_code, v_final_name,
-            v_sub.semester, 'regular', v_final_credits, v_final_type, v_final_category,
-            v_final_grade, v_final_status, p_admin_id, v_sub.id
-        )
-        RETURNING id INTO v_completed_id;
-    END IF;
-
-    PERFORM public.rpc_write_audit_log(
-        p_admin_id,
-        'admin',
-        'submission.' || p_decision,
-        'student_course_submissions',
-        p_submission_id::text,
-        p_request_id,
-        'success',
-        jsonb_build_object('student_id', v_sub.user_id, 'completed_course_id', v_completed_id)
-    );
-
-    RETURN jsonb_build_object(
-        'submission_id', p_submission_id,
-        'review_status', p_decision,
-        'completed_course_id', v_completed_id
-    );
-END;
-$$;
-
--- -----------------------------------------------------------------------------
--- 6. 限制所有敏感 RPC 僅限 service_role 呼叫
+-- 5. 限制所有敏感 RPC 僅限 service_role 呼叫
 -- -----------------------------------------------------------------------------
 REVOKE ALL ON FUNCTION public.rpc_write_audit_log(uuid, text, text, text, text, uuid, text, jsonb) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.resolve_course_subject(text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.rpc_add_timetable_course(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.rpc_review_submission(uuid, uuid, text, text, bigint, text, text, numeric, text, text, text, text, uuid) FROM PUBLIC, anon, authenticated;
 
 GRANT EXECUTE ON FUNCTION public.rpc_write_audit_log(uuid, text, text, text, text, uuid, text, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.resolve_course_subject(text, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.rpc_add_timetable_course(uuid, uuid, uuid) TO service_role;
-GRANT EXECUTE ON FUNCTION public.rpc_review_submission(uuid, uuid, text, text, bigint, text, text, numeric, text, text, text, text, uuid) TO service_role;
 
 -- =============================================================================
--- 北護課程查詢系統 (classpro) - Admin Transactional RPCs Migration 0004
+-- Admin Transactional RPCs
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -942,7 +819,8 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_upsert_course(
     p_is_closed boolean DEFAULT false,
     p_meetings jsonb DEFAULT '[]'::jsonb,
     p_expected_version bigint DEFAULT NULL,
-    p_request_id uuid DEFAULT NULL
+    p_request_id uuid DEFAULT NULL,
+    p_details jsonb DEFAULT '{}'::jsonb
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -957,6 +835,7 @@ DECLARE
     v_periods smallint[];
     v_weeks smallint[];
     v_action text;
+    v_det jsonb := coalesce(p_details, '{}'::jsonb);
 BEGIN
     SELECT * INTO v_admin FROM public.profiles WHERE id = p_admin_id;
     IF NOT FOUND OR v_admin.role <> 'admin' OR NOT v_admin.is_active THEN
@@ -969,14 +848,32 @@ BEGIN
         INSERT INTO public.courses (
             course_key, semester, full_code, course_code, section, course_name, english_name,
             department_id, subject_id, credits, hours, course_type_code, course_type,
-            grade, class_group, is_closed, is_archived
+            grade, class_group, is_closed, is_archived,
+            source_serial, main_teacher, teachers,
+            enrollment_total, enrollment_male, enrollment_female,
+            remarks, chinese_summary, english_summary,
+            old_main_teacher_code, old_subject_code, old_schedule_code, old_schedule_name, old_teacher_codes
         ) VALUES (
             trim(p_semester) || ':' || upper(trim(p_full_code)),
             trim(p_semester), upper(trim(p_full_code)), upper(trim(p_course_code)),
             trim(coalesce(p_section, '')), trim(p_course_name), trim(coalesce(p_english_name, '')),
             p_department_id, v_subject_id, p_credits, coalesce(p_hours, 0),
             trim(p_course_type_code), trim(p_course_type), trim(p_grade), trim(p_class_group),
-            coalesce(p_is_closed, false), false
+            coalesce(p_is_closed, false), false,
+            trim(coalesce(v_det ->> 'source_serial', '')),
+            trim(coalesce(v_det ->> 'main_teacher', '')),
+            trim(coalesce(v_det ->> 'teachers', '')),
+            greatest(0, coalesce(nullif(v_det ->> 'enrollment_total', '')::integer, 0)),
+            greatest(0, coalesce(nullif(v_det ->> 'enrollment_male', '')::integer, 0)),
+            greatest(0, coalesce(nullif(v_det ->> 'enrollment_female', '')::integer, 0)),
+            trim(coalesce(v_det ->> 'remarks', '')),
+            trim(coalesce(v_det ->> 'chinese_summary', '')),
+            trim(coalesce(v_det ->> 'english_summary', '')),
+            trim(coalesce(v_det ->> 'old_main_teacher_code', '')),
+            trim(coalesce(v_det ->> 'old_subject_code', '')),
+            trim(coalesce(v_det ->> 'old_schedule_code', '')),
+            trim(coalesce(v_det ->> 'old_schedule_name', '')),
+            trim(coalesce(v_det ->> 'old_teacher_codes', ''))
         )
         RETURNING * INTO v_course;
     ELSE
@@ -1004,7 +901,21 @@ BEGIN
             course_type = trim(p_course_type),
             grade = trim(p_grade),
             class_group = trim(p_class_group),
-            is_closed = coalesce(p_is_closed, false)
+            is_closed = coalesce(p_is_closed, false),
+            source_serial = CASE WHEN v_det ? 'source_serial' THEN trim(coalesce(v_det ->> 'source_serial', '')) ELSE source_serial END,
+            main_teacher = CASE WHEN v_det ? 'main_teacher' THEN trim(coalesce(v_det ->> 'main_teacher', '')) ELSE main_teacher END,
+            teachers = CASE WHEN v_det ? 'teachers' THEN trim(coalesce(v_det ->> 'teachers', '')) ELSE teachers END,
+            enrollment_total = CASE WHEN v_det ? 'enrollment_total' THEN greatest(0, coalesce(nullif(v_det ->> 'enrollment_total', '')::integer, 0)) ELSE enrollment_total END,
+            enrollment_male = CASE WHEN v_det ? 'enrollment_male' THEN greatest(0, coalesce(nullif(v_det ->> 'enrollment_male', '')::integer, 0)) ELSE enrollment_male END,
+            enrollment_female = CASE WHEN v_det ? 'enrollment_female' THEN greatest(0, coalesce(nullif(v_det ->> 'enrollment_female', '')::integer, 0)) ELSE enrollment_female END,
+            remarks = CASE WHEN v_det ? 'remarks' THEN trim(coalesce(v_det ->> 'remarks', '')) ELSE remarks END,
+            chinese_summary = CASE WHEN v_det ? 'chinese_summary' THEN trim(coalesce(v_det ->> 'chinese_summary', '')) ELSE chinese_summary END,
+            english_summary = CASE WHEN v_det ? 'english_summary' THEN trim(coalesce(v_det ->> 'english_summary', '')) ELSE english_summary END,
+            old_main_teacher_code = CASE WHEN v_det ? 'old_main_teacher_code' THEN trim(coalesce(v_det ->> 'old_main_teacher_code', '')) ELSE old_main_teacher_code END,
+            old_subject_code = CASE WHEN v_det ? 'old_subject_code' THEN trim(coalesce(v_det ->> 'old_subject_code', '')) ELSE old_subject_code END,
+            old_schedule_code = CASE WHEN v_det ? 'old_schedule_code' THEN trim(coalesce(v_det ->> 'old_schedule_code', '')) ELSE old_schedule_code END,
+            old_schedule_name = CASE WHEN v_det ? 'old_schedule_name' THEN trim(coalesce(v_det ->> 'old_schedule_name', '')) ELSE old_schedule_name END,
+            old_teacher_codes = CASE WHEN v_det ? 'old_teacher_codes' THEN trim(coalesce(v_det ->> 'old_teacher_codes', '')) ELSE old_teacher_codes END
         WHERE id = p_course_id
         RETURNING * INTO v_course;
 
@@ -1259,6 +1170,7 @@ DECLARE
     v_state_rev bigint;
     v_row public.catalog_import_rows%ROWTYPE;
     v_payload jsonb;
+    v_details jsonb;
     v_dept_id uuid;
     v_existing_id uuid;
     v_applied integer := 0;
@@ -1294,6 +1206,22 @@ BEGIN
         ORDER BY row_no
     LOOP
         v_payload := v_row.payload;
+        v_details := jsonb_strip_nulls(jsonb_build_object(
+            'source_serial', v_payload ->> 'sourceSerial',
+            'main_teacher', v_payload ->> 'mainTeacher',
+            'teachers', v_payload ->> 'teachers',
+            'enrollment_total', v_payload -> 'enrollmentTotal',
+            'enrollment_male', v_payload -> 'enrollmentMale',
+            'enrollment_female', v_payload -> 'enrollmentFemale',
+            'remarks', v_payload ->> 'remarks',
+            'chinese_summary', v_payload ->> 'chineseSummary',
+            'english_summary', v_payload ->> 'englishSummary',
+            'old_main_teacher_code', v_payload ->> 'oldMainTeacherCode',
+            'old_subject_code', v_payload ->> 'oldSubjectCode',
+            'old_schedule_code', v_payload ->> 'oldScheduleCode',
+            'old_schedule_name', v_payload ->> 'oldScheduleName',
+            'old_teacher_codes', v_payload ->> 'oldTeacherCodes'
+        ));
 
         INSERT INTO public.departments (department_code, department_name)
         VALUES (v_payload ->> 'departmentCode', v_payload ->> 'departmentName')
@@ -1322,7 +1250,8 @@ BEGIN
             p_is_closed := coalesce((v_payload ->> 'closed')::boolean, false),
             p_meetings := coalesce(v_payload -> 'meetings', '[]'::jsonb),
             p_expected_version := NULL,
-            p_request_id := p_request_id
+            p_request_id := p_request_id,
+            p_details := v_details
         );
         v_applied := v_applied + 1;
     END LOOP;
@@ -1341,187 +1270,6 @@ $$;
 -- -----------------------------------------------------------------------------
 -- 6. 維運專用示範帳號 Profile 設定 RPC（嚴禁由前端或公開 Edge API 呼叫）
 -- -----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.rpc_provision_demo_profile(
-    p_user_id uuid,
-    p_full_name text,
-    p_role text,
-    p_department_code text DEFAULT NULL,
-    p_admission_year smallint DEFAULT NULL
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-DECLARE
-    v_dept_id uuid := NULL;
-    v_profile public.profiles%ROWTYPE;
-BEGIN
-    IF current_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
-        RAISE EXCEPTION 'FORBIDDEN: 僅受信任後端維運程序可呼叫此函式' USING ERRCODE = 'P0001';
-    END IF;
-    IF p_role NOT IN ('student', 'admin') THEN
-        RAISE EXCEPTION 'INVALID_ROLE: 角色須為 student 或 admin' USING ERRCODE = 'P0001';
-    END IF;
-
-    PERFORM set_config('app.admin_context', 'on', true);
-
-    IF p_department_code IS NOT NULL AND length(trim(p_department_code)) > 0 THEN
-        SELECT id INTO v_dept_id
-        FROM public.departments
-        WHERE department_code = trim(p_department_code)
-        LIMIT 1;
-    END IF;
-
-    UPDATE public.profiles
-    SET full_name = left(trim(coalesce(p_full_name, '')), 80),
-        role = p_role,
-        department_id = v_dept_id,
-        admission_year = p_admission_year,
-        is_active = true
-    WHERE id = p_user_id
-    RETURNING * INTO v_profile;
-
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'PROFILE_NOT_FOUND: 找不到該使用者的 Profile' USING ERRCODE = 'P0001';
-    END IF;
-
-    RETURN jsonb_build_object(
-        'id', v_profile.id,
-        'role', v_profile.role,
-        'department_id', v_profile.department_id,
-        'admission_year', v_profile.admission_year
-    );
-END;
-$$;
-
--- -----------------------------------------------------------------------------
--- 7. 限制所有 Admin / 維運 RPC 僅限 service_role 呼叫
--- -----------------------------------------------------------------------------
-REVOKE ALL ON FUNCTION public.rpc_provision_demo_profile(uuid, text, text, text, smallint) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.rpc_provision_demo_profile(uuid, text, text, text, smallint) TO service_role;
-REVOKE ALL ON FUNCTION public.rpc_admin_update_student_profile(uuid, uuid, text, uuid, boolean, smallint, boolean, boolean, bigint, uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.rpc_admin_upsert_course(uuid, uuid, text, text, text, text, text, text, uuid, numeric, numeric, text, text, text, text, boolean, jsonb, bigint, uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.rpc_admin_set_course_archived(uuid, uuid, boolean, bigint, uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.rpc_admin_upsert_completed_course(uuid, uuid, uuid, uuid, text, text, text, text, numeric, text, text, text, text, bigint, uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.rpc_admin_void_completed_course(uuid, uuid, text, bigint, uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.rpc_commit_import_batch(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
-
-GRANT EXECUTE ON FUNCTION public.rpc_admin_update_student_profile(uuid, uuid, text, uuid, boolean, smallint, boolean, boolean, bigint, uuid) TO service_role;
-GRANT EXECUTE ON FUNCTION public.rpc_admin_upsert_course(uuid, uuid, text, text, text, text, text, text, uuid, numeric, numeric, text, text, text, text, boolean, jsonb, bigint, uuid) TO service_role;
-GRANT EXECUTE ON FUNCTION public.rpc_admin_set_course_archived(uuid, uuid, boolean, bigint, uuid) TO service_role;
-GRANT EXECUTE ON FUNCTION public.rpc_admin_upsert_completed_course(uuid, uuid, uuid, uuid, text, text, text, text, numeric, text, text, text, text, bigint, uuid) TO service_role;
-GRANT EXECUTE ON FUNCTION public.rpc_admin_void_completed_course(uuid, uuid, text, bigint, uuid) TO service_role;
-GRANT EXECUTE ON FUNCTION public.rpc_commit_import_batch(uuid, uuid, uuid) TO service_role;
-
--- =============================================================================
--- 北護課程查詢系統 (classpro) - 學號／管理員帳號登入支援 Migration 0005
--- =============================================================================
-
-ALTER TABLE public.profiles
-    ADD COLUMN IF NOT EXISTS account_id text NULL;
-
-ALTER TABLE public.profiles
-    DROP CONSTRAINT IF EXISTS chk_profiles_account_id_format;
-
-ALTER TABLE public.profiles
-    ADD CONSTRAINT chk_profiles_account_id_format
-    CHECK (account_id IS NULL OR account_id ~ '^[A-Za-z0-9_.-]{4,32}$');
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_profiles_account_id_ci
-    ON public.profiles (lower(account_id))
-    WHERE account_id IS NOT NULL;
-
--- 保護 account_id 不可由一般使用者登入後自行竄改
-CREATE OR REPLACE FUNCTION public.tg_protect_profile_privileged_fields()
-RETURNS trigger
-LANGUAGE plpgsql
-SET search_path = public, pg_temp
-AS $$
-DECLARE
-    v_privileged_context boolean;
-BEGIN
-    v_privileged_context := (
-        current_user IN ('postgres', 'supabase_admin', 'supabase_auth_admin')
-        OR current_setting('app.admin_context', true) = 'on'
-    );
-
-    IF NOT v_privileged_context THEN
-        IF NEW.role IS DISTINCT FROM OLD.role THEN
-            RAISE EXCEPTION '禁止修改使用者角色 (profiles.role)';
-        END IF;
-        IF NEW.is_active IS DISTINCT FROM OLD.is_active THEN
-            RAISE EXCEPTION '禁止自行修改帳號啟用狀態';
-        END IF;
-        IF NEW.department_id IS DISTINCT FROM OLD.department_id THEN
-            RAISE EXCEPTION '系所設定須由管理員或受信任程序確認';
-        END IF;
-        IF NEW.admission_year IS DISTINCT FROM OLD.admission_year THEN
-            RAISE EXCEPTION '入學年度須由管理員或受信任程序確認';
-        END IF;
-        IF NEW.email IS DISTINCT FROM OLD.email THEN
-            RAISE EXCEPTION '電子郵件不可直接修改';
-        END IF;
-        IF NEW.account_id IS DISTINCT FROM OLD.account_id THEN
-            RAISE EXCEPTION '學號／帳號識別碼不可自行修改';
-        END IF;
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
--- 更新註冊觸發器：寫入學生學號 account_id（仍強制 role = 'student'）
-CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, auth, pg_temp
-AS $$
-DECLARE
-    v_full_name text;
-    v_account_id text := NULL;
-    v_dept_id uuid := NULL;
-    v_dept_code text;
-    v_admission_year smallint := NULL;
-    v_year_text text;
-BEGIN
-    v_full_name := left(trim(coalesce(NEW.raw_user_meta_data ->> 'full_name', '')), 80);
-    v_account_id := nullif(trim(coalesce(NEW.raw_user_meta_data ->> 'account_id', '')), '');
-    v_dept_code := nullif(trim(coalesce(NEW.raw_user_meta_data ->> 'department_code', '')), '');
-    v_year_text := nullif(trim(coalesce(NEW.raw_user_meta_data ->> 'admission_year', '')), '');
-
-    IF v_dept_code IS NOT NULL THEN
-        SELECT id INTO v_dept_id
-        FROM public.departments
-        WHERE department_code = v_dept_code AND is_active = true
-        LIMIT 1;
-    END IF;
-
-    IF v_year_text ~ '^\d{2,3}$' THEN
-        IF v_year_text::integer BETWEEN 90 AND 200 THEN
-            v_admission_year := v_year_text::smallint;
-        END IF;
-    END IF;
-
-    INSERT INTO public.profiles (id, email, account_id, full_name, role, department_id, admission_year, is_active)
-    VALUES (
-        NEW.id,
-        coalesce(NEW.email, ''),
-        v_account_id,
-        v_full_name,
-        'student',
-        v_dept_id,
-        v_admission_year,
-        true
-    )
-    ON CONFLICT (id) DO NOTHING;
-
-    RETURN NEW;
-END;
-$$;
-
--- 重建示範帳號設定 RPC 以支援 account_id
-DROP FUNCTION IF EXISTS public.rpc_provision_demo_profile(uuid, text, text, text, smallint);
 CREATE OR REPLACE FUNCTION public.rpc_provision_demo_profile(
     p_user_id uuid,
     p_full_name text,
@@ -1579,11 +1327,27 @@ BEGIN
 END;
 $$;
 
+-- -----------------------------------------------------------------------------
+-- 7. 限制所有 Admin / 維運 RPC 僅限 service_role 呼叫
+-- -----------------------------------------------------------------------------
 REVOKE ALL ON FUNCTION public.rpc_provision_demo_profile(uuid, text, text, text, smallint, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_provision_demo_profile(uuid, text, text, text, smallint, text) TO service_role;
+REVOKE ALL ON FUNCTION public.rpc_admin_update_student_profile(uuid, uuid, text, uuid, boolean, smallint, boolean, boolean, bigint, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.rpc_admin_upsert_course(uuid, uuid, text, text, text, text, text, text, uuid, numeric, numeric, text, text, text, text, boolean, jsonb, bigint, uuid, jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.rpc_admin_set_course_archived(uuid, uuid, boolean, bigint, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.rpc_admin_upsert_completed_course(uuid, uuid, uuid, uuid, text, text, text, text, numeric, text, text, text, text, bigint, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.rpc_admin_void_completed_course(uuid, uuid, text, bigint, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.rpc_commit_import_batch(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
+
+GRANT EXECUTE ON FUNCTION public.rpc_admin_update_student_profile(uuid, uuid, text, uuid, boolean, smallint, boolean, boolean, bigint, uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.rpc_admin_upsert_course(uuid, uuid, text, text, text, text, text, text, uuid, numeric, numeric, text, text, text, text, boolean, jsonb, bigint, uuid, jsonb) TO service_role;
+GRANT EXECUTE ON FUNCTION public.rpc_admin_set_course_archived(uuid, uuid, boolean, bigint, uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.rpc_admin_upsert_completed_course(uuid, uuid, uuid, uuid, text, text, text, text, numeric, text, text, text, text, bigint, uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.rpc_admin_void_completed_course(uuid, uuid, text, bigint, uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.rpc_commit_import_batch(uuid, uuid, uuid) TO service_role;
 
 -- =============================================================================
--- 北護課程查詢系統 (classpro) - 高速目錄查詢 RPC Migration 0006
+-- 高速目錄查詢 RPC
 -- 目的：將原本多次分頁往返改為單一資料庫聚合與回傳，大幅降低網頁等待時間
 -- =============================================================================
 
@@ -1646,7 +1410,10 @@ AS $$
     );
 $$;
 
-CREATE OR REPLACE FUNCTION public.rpc_get_semester_courses(p_semester text DEFAULT NULL)
+CREATE OR REPLACE FUNCTION public.rpc_get_semester_courses(
+    p_semester text DEFAULT NULL,
+    p_include_details boolean DEFAULT false
+)
 RETURNS jsonb
 LANGUAGE sql
 STABLE
@@ -1678,6 +1445,12 @@ AS $$
                 'is_closed', c.is_closed,
                 'is_archived', c.is_archived,
                 'version', c.version,
+                'main_teacher', c.main_teacher,
+                'teachers', c.teachers,
+                'enrollment_total', c.enrollment_total,
+                'enrollment_male', c.enrollment_male,
+                'enrollment_female', c.enrollment_female,
+                'remarks', c.remarks,
                 'meetings', coalesce((
                     SELECT jsonb_agg(jsonb_build_object(
                         'id', m.id,
@@ -1691,7 +1464,19 @@ AS $$
                     FROM public.course_meetings m
                     WHERE m.course_id = c.id
                 ), '[]'::jsonb)
-            ) AS row_json
+            ) || CASE
+                WHEN p_include_details THEN jsonb_build_object(
+                    'source_serial', c.source_serial,
+                    'chinese_summary', c.chinese_summary,
+                    'english_summary', c.english_summary,
+                    'old_main_teacher_code', c.old_main_teacher_code,
+                    'old_subject_code', c.old_subject_code,
+                    'old_schedule_code', c.old_schedule_code,
+                    'old_schedule_name', c.old_schedule_name,
+                    'old_teacher_codes', c.old_teacher_codes
+                )
+                ELSE '{}'::jsonb
+            END AS row_json
         FROM public.courses c
         JOIN public.departments d ON d.id = c.department_id
         WHERE c.is_archived = false
@@ -1700,6 +1485,32 @@ AS $$
 $$;
 
 REVOKE ALL ON FUNCTION public.rpc_get_catalog_options() FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.rpc_get_semester_courses(text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.rpc_get_semester_courses(text, boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_get_catalog_options() TO service_role;
-GRANT EXECUTE ON FUNCTION public.rpc_get_semester_courses(text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.rpc_get_semester_courses(text, boolean) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.rpc_get_semester_course_details(p_semester text)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+        'id', c.id,
+        'source_serial', nullif(c.source_serial, ''),
+        'chinese_summary', nullif(c.chinese_summary, ''),
+        'english_summary', nullif(c.english_summary, ''),
+        'old_main_teacher_code', nullif(c.old_main_teacher_code, ''),
+        'old_subject_code', nullif(c.old_subject_code, ''),
+        'old_schedule_code', nullif(c.old_schedule_code, ''),
+        'old_schedule_name', nullif(c.old_schedule_name, ''),
+        'old_teacher_codes', nullif(c.old_teacher_codes, '')
+    )) ORDER BY c.course_key), '[]'::jsonb)
+    FROM public.courses c
+    WHERE c.is_archived = false
+      AND c.semester = p_semester;
+$$;
+
+REVOKE ALL ON FUNCTION public.rpc_get_semester_course_details(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.rpc_get_semester_course_details(text) TO service_role;

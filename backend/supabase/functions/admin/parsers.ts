@@ -19,15 +19,22 @@ const VALID_CATEGORIES = new Set([
 ]);
 const VALID_RETAKE_POLICIES = new Set(['highest_credits_latest', 'latest_passed', 'first_passed']);
 
+const COURSE_DETAIL_KEYS = [
+    'source_serial', 'main_teacher', 'teachers',
+    'enrollment_total', 'enrollment_male', 'enrollment_female',
+    'remarks', 'chinese_summary', 'english_summary',
+    'old_main_teacher_code', 'old_subject_code', 'old_schedule_code',
+    'old_schedule_name', 'old_teacher_codes',
+];
 const COURSE_CREATE_KEYS = new Set([
     'semester', 'full_code', 'course_code', 'section', 'course_name', 'english_name',
     'department_id', 'credits', 'hours', 'course_type_code', 'course_type',
-    'grade', 'class_group', 'is_closed', 'meetings',
+    'grade', 'class_group', 'is_closed', 'meetings', ...COURSE_DETAIL_KEYS,
 ]);
 const COURSE_UPDATE_KEYS = new Set([
     'course_code', 'section', 'course_name', 'english_name', 'department_id',
     'credits', 'hours', 'course_type_code', 'course_type', 'grade', 'class_group',
-    'is_closed', 'meetings', 'version',
+    'is_closed', 'meetings', 'version', ...COURSE_DETAIL_KEYS,
 ]);
 const COMPLETED_UPSERT_KEYS = new Set([
     'course_id', 'course_code', 'course_name', 'semester', 'attempt_key',
@@ -70,6 +77,34 @@ export function parseAdminCourseInput(body: Record<string, unknown>, isCreate: b
     } else {
         parsed.version = parseOptionalVersion(body.version);
     }
+
+    const detailLimits = {
+        source_serial: 24,
+        main_teacher: 120,
+        teachers: 1000,
+        remarks: 2000,
+        chinese_summary: 8000,
+        english_summary: 8000,
+        old_main_teacher_code: 40,
+        old_subject_code: 40,
+        old_schedule_code: 40,
+        old_schedule_name: 80,
+        old_teacher_codes: 1000,
+    };
+    const details: Record<string, unknown> = {};
+    for (const [k, maxLen] of Object.entries(detailLimits)) {
+        if (Object.hasOwn(body, k)) details[k] = optionalText(body[k], k, maxLen);
+    }
+    for (const countKey of ['enrollment_total', 'enrollment_male', 'enrollment_female']) {
+        if (Object.hasOwn(body, countKey)) {
+            const raw = body[countKey] === '' || body[countKey] === null ? 0 : Number(body[countKey]);
+            if (!Number.isInteger(raw) || raw < 0 || raw > 10_000) {
+                throw new HttpError(422, 'INVALID_ENROLLMENT', `${countKey} 須為 0 至 10,000 的整數`);
+            }
+            details[countKey] = raw;
+        }
+    }
+    if (Object.keys(details).length > 0) parsed.details = details;
     return parsed;
 }
 

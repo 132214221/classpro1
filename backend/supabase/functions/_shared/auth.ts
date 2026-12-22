@@ -13,7 +13,7 @@ export interface AuthProfile {
 }
 
 export interface AuthContext {
-    getUserFromToken(token: string): Promise<{ id: string; email?: string } | null>;
+    getUserFromToken(token: string, options?: { live?: boolean }): Promise<{ id: string; email?: string } | null>;
     getProfileById(userId: string): Promise<AuthProfile | null>;
     writeAuditDenied?(actorId: string | null, action: string, target: string, requestId: string, reason: string): Promise<void>;
 }
@@ -27,9 +27,13 @@ export function extractBearerToken(req: Request): string {
     return match[1].trim();
 }
 
-export async function requireAuth(req: Request, authCtx: AuthContext): Promise<AuthProfile> {
+export async function requireAuth(
+    req: Request,
+    authCtx: AuthContext,
+    options: { live?: boolean } = {},
+): Promise<AuthProfile> {
     const token = extractBearerToken(req);
-    const user = await authCtx.getUserFromToken(token);
+    const user = await authCtx.getUserFromToken(token, options);
     if (!user?.id) {
         throw new HttpError(401, 'INVALID_TOKEN', '登入憑證無效或已過期，請重新登入');
     }
@@ -43,13 +47,26 @@ export async function requireAuth(req: Request, authCtx: AuthContext): Promise<A
     return profile;
 }
 
+export async function requireStudent(
+    req: Request,
+    authCtx: AuthContext,
+    options: { live?: boolean } = {},
+): Promise<AuthProfile> {
+    const profile = await requireAuth(req, authCtx, options);
+    if (profile.role !== 'student') {
+        throw new HttpError(403, 'STUDENT_REQUIRED', '此功能僅限學生帳號使用');
+    }
+    return profile;
+}
+
 export async function requireAdmin(
     req: Request,
     authCtx: AuthContext,
     action: string,
     requestId: string,
+    options: { live?: boolean } = {},
 ): Promise<AuthProfile> {
-    const profile = await requireAuth(req, authCtx);
+    const profile = await requireAuth(req, authCtx, { live: options.live ?? true });
     if (profile.role !== 'admin') {
         if (authCtx.writeAuditDenied) {
             await authCtx.writeAuditDenied(profile.id, action, 'admin_endpoint', requestId, 'role_not_admin')

@@ -25,7 +25,7 @@
 .result-count { font-size: 18px; font-weight: 400; color: var(--muted); margin-left: 12px; }
 .result-target { display: flex; flex-direction: row; align-items: center; gap: 10px; color: var(--muted); font-size: 18px; }
 .result-target select { width: 250px; height: 44px; padding: 6px 10px; font-size: 18px; }
-.result-table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 2px; }
+.result-table-wrap { width: 100%; overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line); border-radius: 2px; }
 .course-table { width: 100%; border-collapse: collapse; font-size: 18px; background: white; }
 .course-table th { background: var(--header); color: var(--muted); text-align: left; padding: 10px; border: 1px solid var(--line); white-space: nowrap; font-weight: 700; }
 .course-table td { padding: 10px; border: 1px solid var(--line); vertical-align: middle; }
@@ -43,12 +43,11 @@
 .type-badge { display: inline-block; padding: 3px 8px; border: 1px solid #d7dee2; border-radius: 2px; white-space: nowrap; font-size: 17px; font-weight: 600; background: #f3f6f8; color: var(--blue-hover); }
 .type-1 { background: #f4f0f9; color: #603891; }
 .type-3 { background: #edf4fb; color: #144f96; }
+.type-5 { background: #edf6f1; color: #146557; }
 .type-7 { background: #fff7e9; color: #8a4700; }
-.type-8 { background: #edf6f1; color: #146557; }
 .result-cards { display: none; }
 .course-card { background: white; border: 1px solid var(--line); border-radius: 2px; padding: 14px; }
 .course-card + .course-card { margin-top: 10px; }
-.card-title { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .course-card h3 { color: var(--blue); font-size: 22px; margin-bottom: 4px; overflow-wrap: anywhere; }
 .course-card .course-meta { font-size: 17px; margin-bottom: 10px; overflow-wrap: anywhere; }
 .course-card p { font-size: 18px; margin-bottom: 8px; overflow-wrap: anywhere; }
@@ -70,18 +69,14 @@ dialog::backdrop { background: rgb(35 42 47 / 50%); }
 .dialog-actions > span { margin-right: auto; font-size: 17px; }
 .detail-title { font-size: 28px; margin-bottom: 4px; overflow-wrap: anywhere; }
 .english-title { font: 18px/1.6 Arial, sans-serif; color: var(--muted); margin-bottom: 10px; }
-.source-context { font-size: 17px; color: var(--muted); margin-bottom: 16px; overflow-wrap: anywhere; }
-.detail-layout { display: grid; grid-template-columns: 1fr; gap: 16px; }
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; margin: 0 0 20px; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
 .fact { display: grid; grid-template-columns: 140px minmax(0, 1fr); margin: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .fact dt { padding: 8px 10px; background: var(--header); font-size: 18px; color: var(--muted); font-weight: 600; }
 .fact dd { padding: 8px 10px; margin: 0; font-size: 18px; overflow-wrap: anywhere; }
 .course-meeting { padding: 10px 12px; color: var(--blue-hover); background: var(--blue-light); border: 1px solid #bdd6e1; border-radius: 2px; font-size: 18px; margin: 8px 0 20px; }
-.detail-summary { font-size: 18px; line-height: 1.8; white-space: pre-line; max-width: 72ch; }
-.detail-sidebar { padding: 14px; background: white; border: 1px solid var(--line); border-radius: 2px; align-self: start; }
-.detail-sidebar h2 { background: var(--header); padding: 8px 10px; font-size: 24px; }
-.detail-sidebar p { font-size: 18px; white-space: pre-line; overflow-wrap: anywhere; }
-.detail-sidebar summary { cursor: pointer; font-size: 18px; }
-.source-document { margin-top: 14px; color: var(--muted); font-size: 17px !important; }
+.detail-summary { font-size: 18px; line-height: 1.8; white-space: pre-line; max-width: 72ch; margin-bottom: 14px; }
+.detail-old-codes { margin-top: 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: #fafbfc; }
+.detail-old-codes summary { cursor: pointer; font-weight: 600; color: var(--muted); font-size: 17px; }
+.detail-old-codes .facts { margin: 10px 0 0; }
 .form-dialog .button.primary { background: var(--blue); border-color: #75aabe; }
 .form-dialog .button.primary:hover:not(:disabled) { background: var(--blue-hover); border-color: var(--blue-hover); }

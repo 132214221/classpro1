@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterAndSortCourses, parseCourseQueryParams } from '../../backend/supabase/functions/courses/index.ts';
+import { compactBundleCourses, compactDetailsCourses, filterAndSortCourses, parseCourseQueryParams } from '../../backend/supabase/functions/courses/index.ts';
 
 const sampleCourses = [
     {
@@ -24,6 +24,14 @@ const sampleCourses = [
         is_closed: false,
         is_archived: false,
         version: 1,
+        main_teacher: '陳老師',
+        teachers: '陳老師、林老師',
+        enrollment_total: 45,
+        enrollment_male: 20,
+        enrollment_female: 25,
+        remarks: '需具備基礎電腦操作能力',
+        chinese_summary: '完整中文摘要',
+        english_summary: 'Full English summary',
         meetings: [{ weekday: 2, periods: [8, 9, 10], periods_text: '8,9,10', weeks: [1, 2, 3], weeks_text: '第1~3週', classroom: 'F601' }],
     },
     {
@@ -47,6 +55,8 @@ const sampleCourses = [
         is_closed: false,
         is_archived: false,
         version: 1,
+        main_teacher: '張教師',
+        teachers: '張教師',
         meetings: [
             { weekday: 2, periods: [3], periods_text: '3', weeks: null, weeks_text: '全18週', classroom: 'B201' },
             { weekday: 4, periods: [8], periods_text: '8', weeks: null, weeks_text: '全18週', classroom: 'F601' },
@@ -100,4 +110,23 @@ test('排序白名單與英數混合系所代碼 1D120 正確運作，非法排�
 
     assert.throws(() => parseCourseQueryParams(new URL('https://example.test/courses?sort=drop_table')), /不支援的排序條件/u);
     assert.throws(() => parseCourseQueryParams(new URL('https://example.test/courses?semester=abc')), /開課學期格式/u);
+});
+
+test('支援授課教師篩選且精簡 Bundle 保留教師、人數與備註並延後載入大段落摘要', () => {
+    const teacherParams = parseCourseQueryParams(new URL('https://example.test/courses?semester=1151&teacher=%20%E6%9E%97%E8%80%81%E5%B8%AB%20'));
+    const byTeacher = filterAndSortCourses(sampleCourses, teacherParams);
+    assert.deepEqual(byTeacher.map(c => c.course_code), ['1200']);
+
+    const compact = compactBundleCourses([sampleCourses[0]]);
+    assert.equal(compact[0].main_teacher, '陳老師');
+    assert.equal(compact[0].teachers, '陳老師、林老師');
+    assert.equal(compact[0].enrollment_total, 45);
+    assert.equal(compact[0].remarks, '需具備基礎電腦操作能力');
+    assert.equal(compact[0].chinese_summary, undefined);
+
+    const detailsOnly = compactDetailsCourses([sampleCourses[0], sampleCourses[1]]);
+    assert.equal(detailsOnly.length, 2);
+    assert.equal(detailsOnly[0].chinese_summary, '完整中文摘要');
+    assert.equal(detailsOnly[0].english_summary, 'Full English summary');
+    assert.equal(detailsOnly[1].chinese_summary, undefined);
 });

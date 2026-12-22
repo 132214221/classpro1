@@ -1,7 +1,7 @@
 import { el, node } from './dom.mjs';
 
 const STUDENT_ROUTES = new Set(['student', 'schedule', 'favorites', 'credits']);
-const PROTECTED_ROUTES = new Set(['student', 'schedule', 'favorites', 'credits', 'admin']);
+const ADMIN_ROUTES = new Set(['admin', 'student']);
 const SCREENS = Object.freeze({
     login: 'login-page',
     student: 'search-page',
@@ -33,11 +33,15 @@ export function createNotice() {
     };
 }
 
-export function createActionRunner(notice) {
+export function createActionRunner(notice, onUnauthorized = null) {
     return async task => {
         try {
             await task();
         } catch (error) {
+            if (error?.status === 401 && onUnauthorized) {
+                await onUnauthorized(error);
+                return;
+            }
             notice(error?.message || '操作失敗，請稍後再試。', true);
         }
     };
@@ -46,15 +50,14 @@ export function createActionRunner(notice) {
 export function currentRoute(isLoggedIn = false, role = 'student') {
     const raw = location.hash.slice(1).split('?')[0];
     if (!isLoggedIn) return 'login';
+    if (role === 'admin') {
+        return ADMIN_ROUTES.has(raw) ? raw : 'admin';
+    }
     if (Object.hasOwn(SCREENS, raw) && raw !== 'login') return raw;
-    return role === 'admin' ? 'admin' : 'student';
+    return 'student';
 }
 
-export function isProtectedRoute(route) {
-    return PROTECTED_ROUTES.has(route);
-}
-
-export function updateAuthHeader({ profile, onLogout }) {
+export function updateAuthHeader({ profile, onLogout, onChangePassword }) {
     const box = el('auth-bar');
     if (!box) return;
     if (!profile) {
@@ -67,21 +70,32 @@ export function updateAuthHeader({ profile, onLogout }) {
     const idLabel = profile.account_id
         ? `${profile.full_name || ''}（${profile.account_id}）`
         : (profile.full_name || profile.email);
-    box.replaceChildren(
+    const items = [
         node('span', { className: 'auth-user-badge' },
             node('span', { className: roleClass, text: roleLabel }),
             node('span', { text: idLabel }),
         ),
-        node('button', {
+    ];
+    if (onChangePassword) {
+        items.push(node('button', {
             className: 'nav-button',
-            attrs: { type: 'button', id: 'logout-button' },
-            text: '登出',
-            on: { click: onLogout },
-        }),
-    );
+            attrs: { type: 'button', id: 'change-password-button' },
+            text: '改密碼',
+            on: { click: onChangePassword },
+        }));
+    }
+    items.push(node('button', {
+        className: 'nav-button',
+        attrs: { type: 'button', id: 'logout-button' },
+        text: '登出',
+        on: { click: onLogout },
+    }));
+    box.replaceChildren(...items);
 }
 
 export function startShell({ getSessionState, onRoute, notice }) {
+    let activeRun = null;
+
     async function show(focus) {
         const { profile } = getSessionState();
         const route = currentRoute(Boolean(profile), profile?.role);
@@ -106,11 +120,25 @@ export function startShell({ getSessionState, onRoute, notice }) {
         if (focus) {
             el(SCREENS[route])?.querySelector('h1')?.focus();
         }
-        try {
-            await onRoute(route);
-        } catch (error) {
-            notice(error?.message || '載入頁面失敗', true);
+        const task = (async () => {
+            try {
+                await onRoute(route);
+            } catch (error) {
+                notice(error?.message || '載入頁面失敗', true);
+            }
+        })();
+        activeRun = task;
+        await task;
+        if (activeRun === task) activeRun = null;
+    }
+
+    async function navigate(route, focus = true) {
+        const target = `#${route}`;
+        if (location.hash !== target) {
+            location.hash = target;
+            return;
         }
+        await show(focus);
     }
 
     window.addEventListener('hashchange', () => {
@@ -124,5 +152,6 @@ export function startShell({ getSessionState, onRoute, notice }) {
 
     return {
         refreshRoute: (focus = false) => show(focus),
+        navigate,
     };
 }

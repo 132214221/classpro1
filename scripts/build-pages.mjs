@@ -1,7 +1,8 @@
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { syncVendorAssets } from './build-vendor.mjs';
+import { loadLocalEnv } from './lib/env.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const frontendDir = join(root, 'frontend');
@@ -9,33 +10,10 @@ const distDir = join(root, 'dist');
 
 const ALLOWED_STATIC_ITEMS = [
     'index.html',
-    'login.html',
     'assets',
     'css',
     'js',
 ];
-
-async function readLocalEnvFile() {
-    try {
-        const raw = await readFile(join(root, '.env'), 'utf8');
-        const map = {};
-        for (const line of raw.split(/\r?\n/u)) {
-            const trimmed = line.trim();
-            if (!trimmed || trimmed.startsWith('#')) continue;
-            const eq = trimmed.indexOf('=');
-            if (eq === -1) continue;
-            const key = trimmed.slice(0, eq).trim();
-            let val = trimmed.slice(eq + 1).trim();
-            if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-                val = val.slice(1, -1);
-            }
-            map[key] = val;
-        }
-        return map;
-    } catch {
-        return {};
-    }
-}
 
 function validatePublicUrl(url) {
     if (!url) return '';
@@ -78,7 +56,7 @@ function buildRuntimeConfigSource(localEnv) {
 
 export async function buildPagesArtifact() {
     await syncVendorAssets();
-    const localEnv = await readLocalEnvFile();
+    const localEnv = await loadLocalEnv(root);
     await rm(distDir, { recursive: true, force: true });
     await mkdir(distDir, { recursive: true });
 

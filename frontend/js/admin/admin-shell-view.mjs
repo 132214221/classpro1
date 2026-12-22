@@ -10,12 +10,21 @@ const PANELS = {
     users: 'admin-users-panel',
 };
 
-export function bindAdminShell({ getDepartments, getSemesters, run, notice, getSpreadsheet }) {
-    const coursesView = bindAdminCoursesView({ getDepartments, getSemesters, run, notice, getSpreadsheet });
+export function bindAdminShell({ getDepartments, getSemesters, onCatalogChanged, run, notice, getSpreadsheet }) {
+    const coursesView = bindAdminCoursesView({
+        getDepartments,
+        getSemesters,
+        onCatalogChanged: () => {
+            onCatalogChanged?.();
+        },
+        run,
+        notice,
+        getSpreadsheet,
+    });
     const academicView = bindAdminAcademicView({ getDepartments, run, notice });
     let activeTab = 'courses';
 
-    async function switchTab(tab) {
+    async function switchTab(tab, options = {}) {
         activeTab = Object.hasOwn(PANELS, tab) ? tab : 'courses';
         for (const [name, panelId] of Object.entries(PANELS)) {
             const panel = el(panelId);
@@ -25,12 +34,12 @@ export function bindAdminShell({ getDepartments, getSemesters, run, notice, getS
             btn.setAttribute('aria-selected', String(btn.dataset.adminTab === activeTab));
         });
 
-        if (activeTab === 'courses') await coursesView.reloadCourses();
-        else if (activeTab === 'students') await academicView.reloadStudents();
+        if (activeTab === 'courses') await coursesView.reloadCourses(options);
+        else if (activeTab === 'students') await academicView.reloadStudents(options);
         else if (activeTab === 'requirements') {
             academicView.initDepartmentFilter();
-            await academicView.reloadRequirements();
-        } else if (activeTab === 'users') await academicView.reloadUsersAndAudit();
+            await academicView.reloadRequirements(options);
+        } else if (activeTab === 'users') await academicView.reloadUsersAndAudit(options);
     }
 
     el('admin-tabs')?.addEventListener('click', event => {
@@ -45,6 +54,8 @@ export function bindAdminShell({ getDepartments, getSemesters, run, notice, getS
     }
 
     function clearAdminWorkspace() {
+        coursesView.resetCache?.();
+        academicView.resetCache?.();
         el('admin-workspace').hidden = true;
         el('catalog-loading').hidden = false;
     }

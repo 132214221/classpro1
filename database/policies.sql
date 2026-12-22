@@ -1,5 +1,5 @@
 -- =============================================================================
--- 北護課程查詢系統 (classpro) - RLS Policies & Privilege Guards Migration 0002
+-- 北護課程查詢系統 (classpro) - RLS Policies & Privilege Guards
 -- 適用：Supabase PostgreSQL 15+ / 16
 -- =============================================================================
 
@@ -54,10 +54,28 @@ AS $$
     );
 $$;
 
+CREATE OR REPLACE FUNCTION public.app_current_is_active_student()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.profiles p
+        WHERE p.id = auth.uid()
+          AND p.role = 'student'
+          AND p.is_active = true
+    );
+$$;
+
 REVOKE ALL ON FUNCTION public.app_current_is_active_admin() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.app_current_is_active_user() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.app_current_is_active_student() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.app_current_is_active_admin() TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.app_current_is_active_user() TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.app_current_is_active_student() TO authenticated, service_role;
 
 -- -----------------------------------------------------------------------------
 -- 3. Profiles 特權欄位防護觸發器（防止一般使用者竄改 role / department / year）
@@ -137,9 +155,6 @@ ALTER TABLE public.timetables FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.timetable_courses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.timetable_courses FORCE ROW LEVEL SECURITY;
 
-ALTER TABLE public.student_course_submissions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.student_course_submissions FORCE ROW LEVEL SECURITY;
-
 ALTER TABLE public.completed_courses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.completed_courses FORCE ROW LEVEL SECURITY;
 
@@ -169,7 +184,6 @@ GRANT UPDATE (full_name) ON public.profiles TO authenticated;
 GRANT SELECT, INSERT, DELETE ON public.favorites TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.timetables TO authenticated;
 GRANT SELECT, INSERT, DELETE ON public.timetable_courses TO authenticated;
-GRANT SELECT, INSERT ON public.student_course_submissions TO authenticated;
 
 -- 後端服務與管理員寫入仍受 RPC 與 Edge 檢查保護
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
@@ -180,48 +194,58 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
 -- -----------------------------------------------------------------------------
 
 -- departments: 公開讀取啟用系所；僅管理員可管理
+DROP POLICY IF EXISTS departments_anon_read ON public.departments;
 CREATE POLICY departments_anon_read ON public.departments
     FOR SELECT TO anon
     USING (is_active = true);
 
+DROP POLICY IF EXISTS departments_auth_read ON public.departments;
 CREATE POLICY departments_auth_read ON public.departments
     FOR SELECT TO authenticated
     USING (is_active = true OR public.app_current_is_active_admin());
 
+DROP POLICY IF EXISTS departments_admin_all ON public.departments;
 CREATE POLICY departments_admin_all ON public.departments
     FOR ALL TO authenticated
     USING (public.app_current_is_active_admin())
     WITH CHECK (public.app_current_is_active_admin());
 
 -- profiles: 使用者只能讀寫自己的非特權欄位；管理員可讀取使用者列表
+DROP POLICY IF EXISTS profiles_self_select ON public.profiles;
 CREATE POLICY profiles_self_select ON public.profiles
     FOR SELECT TO authenticated
     USING (id = auth.uid() OR public.app_current_is_active_admin());
 
+DROP POLICY IF EXISTS profiles_self_update ON public.profiles;
 CREATE POLICY profiles_self_update ON public.profiles
     FOR UPDATE TO authenticated
     USING (id = auth.uid() AND is_active = true)
     WITH CHECK (id = auth.uid() AND is_active = true AND role = 'student');
 
+DROP POLICY IF EXISTS profiles_admin_update ON public.profiles;
 CREATE POLICY profiles_admin_update ON public.profiles
     FOR UPDATE TO authenticated
     USING (public.app_current_is_active_admin())
     WITH CHECK (public.app_current_is_active_admin());
 
 -- courses & course_meetings: 公開僅能讀未下架課程；管理員可讀寫全部課程
+DROP POLICY IF EXISTS courses_anon_select ON public.courses;
 CREATE POLICY courses_anon_select ON public.courses
     FOR SELECT TO anon
     USING (is_archived = false);
 
+DROP POLICY IF EXISTS courses_auth_select ON public.courses;
 CREATE POLICY courses_auth_select ON public.courses
     FOR SELECT TO authenticated
     USING (is_archived = false OR public.app_current_is_active_admin());
 
+DROP POLICY IF EXISTS courses_admin_write ON public.courses;
 CREATE POLICY courses_admin_write ON public.courses
     FOR ALL TO authenticated
     USING (public.app_current_is_active_admin())
     WITH CHECK (public.app_current_is_active_admin());
 
+DROP POLICY IF EXISTS meetings_anon_select ON public.course_meetings;
 CREATE POLICY meetings_anon_select ON public.course_meetings
     FOR SELECT TO anon
     USING (
@@ -232,6 +256,7 @@ CREATE POLICY meetings_anon_select ON public.course_meetings
         )
     );
 
+DROP POLICY IF EXISTS meetings_auth_select ON public.course_meetings;
 CREATE POLICY meetings_auth_select ON public.course_meetings
     FOR SELECT TO authenticated
     USING (
@@ -242,38 +267,45 @@ CREATE POLICY meetings_auth_select ON public.course_meetings
         )
     );
 
+DROP POLICY IF EXISTS meetings_admin_write ON public.course_meetings;
 CREATE POLICY meetings_admin_write ON public.course_meetings
     FOR ALL TO authenticated
     USING (public.app_current_is_active_admin())
     WITH CHECK (public.app_current_is_active_admin());
 
 -- course_subjects / aliases / catalog_state: 僅管理員可存取
+DROP POLICY IF EXISTS subjects_admin_only ON public.course_subjects;
 CREATE POLICY subjects_admin_only ON public.course_subjects
     FOR ALL TO authenticated
     USING (public.app_current_is_active_admin())
     WITH CHECK (public.app_current_is_active_admin());
 
+DROP POLICY IF EXISTS aliases_admin_only ON public.course_subject_aliases;
 CREATE POLICY aliases_admin_only ON public.course_subject_aliases
     FOR ALL TO authenticated
     USING (public.app_current_is_active_admin())
     WITH CHECK (public.app_current_is_active_admin());
 
+DROP POLICY IF EXISTS catalog_state_admin_only ON public.catalog_state;
 CREATE POLICY catalog_state_admin_only ON public.catalog_state
     FOR SELECT TO authenticated
     USING (public.app_current_is_active_admin());
 
--- favorites: 學生僅能管理自己的收藏（管理員不可巡覽他人收藏）
+-- favorites: 僅限學生管理自己的收藏（管理員無收藏功能且不可巡覽他人收藏）
+DROP POLICY IF EXISTS favorites_owner_all ON public.favorites;
 CREATE POLICY favorites_owner_all ON public.favorites
     FOR ALL TO authenticated
-    USING (user_id = auth.uid() AND public.app_current_is_active_user())
-    WITH CHECK (user_id = auth.uid() AND public.app_current_is_active_user());
+    USING (user_id = auth.uid() AND public.app_current_is_active_student())
+    WITH CHECK (user_id = auth.uid() AND public.app_current_is_active_student());
 
--- timetables & timetable_courses: 學生僅能管理自己的課表（管理員不可巡覽他人課表）
+-- timetables & timetable_courses: 僅限學生管理自己的預排課表（管理員無預排功能且不可巡覽他人課表）
+DROP POLICY IF EXISTS timetables_owner_all ON public.timetables;
 CREATE POLICY timetables_owner_all ON public.timetables
     FOR ALL TO authenticated
-    USING (user_id = auth.uid() AND public.app_current_is_active_user())
-    WITH CHECK (user_id = auth.uid() AND public.app_current_is_active_user());
+    USING (user_id = auth.uid() AND public.app_current_is_active_student())
+    WITH CHECK (user_id = auth.uid() AND public.app_current_is_active_student());
 
+DROP POLICY IF EXISTS timetable_courses_owner_all ON public.timetable_courses;
 CREATE POLICY timetable_courses_owner_all ON public.timetable_courses
     FOR ALL TO authenticated
     USING (
@@ -281,7 +313,7 @@ CREATE POLICY timetable_courses_owner_all ON public.timetable_courses
             SELECT 1 FROM public.timetables t
             WHERE t.id = timetable_id
               AND t.user_id = auth.uid()
-              AND public.app_current_is_active_user()
+              AND public.app_current_is_active_student()
         )
     )
     WITH CHECK (
@@ -289,31 +321,12 @@ CREATE POLICY timetable_courses_owner_all ON public.timetable_courses
             SELECT 1 FROM public.timetables t
             WHERE t.id = timetable_id
               AND t.user_id = auth.uid()
-              AND public.app_current_is_active_user()
+              AND public.app_current_is_active_student()
         )
     );
 
--- student_course_submissions: 學生僅能看自己的申報，並僅能新增 pending 狀態之申報；審核僅管理員
-CREATE POLICY submissions_student_select ON public.student_course_submissions
-    FOR SELECT TO authenticated
-    USING (user_id = auth.uid() OR public.app_current_is_active_admin());
-
-CREATE POLICY submissions_student_insert ON public.student_course_submissions
-    FOR INSERT TO authenticated
-    WITH CHECK (
-        user_id = auth.uid()
-        AND public.app_current_is_active_user()
-        AND review_status = 'pending'
-        AND reviewed_by IS NULL
-        AND reviewed_at IS NULL
-    );
-
-CREATE POLICY submissions_admin_update ON public.student_course_submissions
-    FOR UPDATE TO authenticated
-    USING (public.app_current_is_active_admin())
-    WITH CHECK (public.app_current_is_active_admin());
-
 -- completed_courses: 學生只能讀取自己未作廢的正式修課紀錄；僅管理員可增改作廢
+DROP POLICY IF EXISTS completed_student_select ON public.completed_courses;
 CREATE POLICY completed_student_select ON public.completed_courses
     FOR SELECT TO authenticated
     USING (
@@ -321,12 +334,14 @@ CREATE POLICY completed_student_select ON public.completed_courses
         OR public.app_current_is_active_admin()
     );
 
+DROP POLICY IF EXISTS completed_admin_write ON public.completed_courses;
 CREATE POLICY completed_admin_write ON public.completed_courses
     FOR ALL TO authenticated
     USING (public.app_current_is_active_admin())
     WITH CHECK (public.app_current_is_active_admin());
 
 -- graduation_requirements: 學生僅能讀自己已確認系所與入學年度之有效規則；僅管理員可管理
+DROP POLICY IF EXISTS grad_req_student_read ON public.graduation_requirements;
 CREATE POLICY grad_req_student_read ON public.graduation_requirements
     FOR SELECT TO authenticated
     USING (
@@ -343,22 +358,26 @@ CREATE POLICY grad_req_student_read ON public.graduation_requirements
         )
     );
 
+DROP POLICY IF EXISTS grad_req_admin_write ON public.graduation_requirements;
 CREATE POLICY grad_req_admin_write ON public.graduation_requirements
     FOR ALL TO authenticated
     USING (public.app_current_is_active_admin())
     WITH CHECK (public.app_current_is_active_admin());
 
 -- audit_logs: 僅管理員可檢視，寫入僅透過受限 RPC / service_role
+DROP POLICY IF EXISTS audit_logs_admin_read ON public.audit_logs;
 CREATE POLICY audit_logs_admin_read ON public.audit_logs
     FOR SELECT TO authenticated
     USING (public.app_current_is_active_admin());
 
 -- catalog_import_batches & rows: 僅建立該批次之管理員本人可存取
+DROP POLICY IF EXISTS import_batches_owner_admin ON public.catalog_import_batches;
 CREATE POLICY import_batches_owner_admin ON public.catalog_import_batches
     FOR ALL TO authenticated
     USING (created_by = auth.uid() AND public.app_current_is_active_admin())
     WITH CHECK (created_by = auth.uid() AND public.app_current_is_active_admin());
 
+DROP POLICY IF EXISTS import_rows_owner_admin ON public.catalog_import_rows;
 CREATE POLICY import_rows_owner_admin ON public.catalog_import_rows
     FOR ALL TO authenticated
     USING (

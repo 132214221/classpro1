@@ -12,7 +12,6 @@ export interface CompletedCourseRow {
     course_category: string;
     grade: string;
     status: 'passed' | 'failed';
-    source_submission_id?: string | null;
     voided_at?: string | null;
     created_at?: string;
     updated_at?: string;

@@ -2,14 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 import { convertCourseWorkbook } from './import-course-workbook.mjs';
+import { loadLocalEnv, requiredEnv } from './lib/env.mjs';
 
 const CHUNK_SIZE = 300;
-
-function requiredEnv(name) {
-    const val = process.env[name]?.trim();
-    if (!val) throw new Error(`缺少必要環境變數：${name}`);
-    return val;
-}
 
 function chunks(list, size = CHUNK_SIZE) {
     const out = [];
@@ -40,6 +35,7 @@ async function fetchAllMap(supabase, table, keyCol, valCol) {
 }
 
 export async function syncWorkbookToSupabase(workbookPath = '課程查詢.xlsx') {
+    await loadLocalEnv();
     const supabaseUrl = requiredEnv('SUPABASE_URL');
     const serviceRoleKey = requiredEnv('SUPABASE_SERVICE_ROLE_KEY');
     const supabase = createClient(supabaseUrl, serviceRoleKey, {
@@ -75,7 +71,7 @@ export async function syncWorkbookToSupabase(workbookPath = '課程查詢.xlsx')
     }
     const subjectMap = await fetchAllMap(supabase, 'course_subjects', 'canonical_key', 'id');
 
-    // 3. 同步課程主表 (8,875 班)
+    // 3. 同步課程主表 (8,875 班，含完整 32 欄教師／人數／備註／摘要／舊碼)
     const courseRows = doc.courses.map(c => ({
         course_key: c.id,
         semester: c.semester,
@@ -94,6 +90,20 @@ export async function syncWorkbookToSupabase(workbookPath = '課程查詢.xlsx')
         class_group: c.classGroup,
         is_closed: Boolean(c.closed),
         is_archived: Boolean(c.archived),
+        source_serial: c.sourceSerial ?? '',
+        main_teacher: c.mainTeacher ?? '',
+        teachers: c.teachers ?? '',
+        enrollment_total: Number(c.enrollmentTotal ?? 0),
+        enrollment_male: Number(c.enrollmentMale ?? 0),
+        enrollment_female: Number(c.enrollmentFemale ?? 0),
+        remarks: c.remarks ?? '',
+        chinese_summary: c.chineseSummary ?? '',
+        english_summary: c.englishSummary ?? '',
+        old_main_teacher_code: c.oldMainTeacherCode ?? '',
+        old_subject_code: c.oldSubjectCode ?? '',
+        old_schedule_code: c.oldScheduleCode ?? '',
+        old_schedule_name: c.oldScheduleName ?? '',
+        old_teacher_codes: c.oldTeacherCodes ?? '',
     }));
     for (const batch of chunks(courseRows, CHUNK_SIZE)) {
         const { error } = await supabase.from('courses').upsert(batch, { onConflict: 'course_key' });

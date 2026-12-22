@@ -84,12 +84,11 @@ jobs:
             echo "SUPABASE_ACCESS_TOKEN 尚未設定，略過自動後端部署（請參閱 docs/deployment.md）。"
             exit 0
           fi
-          supabase link --workdir backend --project-ref "$SUPABASE_PROJECT_REF"
-          supabase db push --workdir backend
-          supabase functions deploy auth-login --workdir backend --no-verify-jwt
-          supabase functions deploy courses --workdir backend --no-verify-jwt
-          supabase functions deploy favorites --workdir backend --no-verify-jwt
-          supabase functions deploy timetables --workdir backend --no-verify-jwt
-          supabase functions deploy completed-courses --workdir backend --no-verify-jwt
-          supabase functions deploy graduation-progress --workdir backend --no-verify-jwt
-          supabase functions deploy admin --workdir backend --no-verify-jwt
+          if [ -n "$SUPABASE_DB_PASSWORD" ]; then
+            supabase db push --workdir backend --remote="$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --yes
+          else
+            echo "未設定 SUPABASE_DB_PASSWORD，略過自動 db push，僅部署 Edge Functions。"
+          fi
+          for fn in auth-login courses favorites timetables completed-courses graduation-progress admin; do
+            supabase functions deploy "$fn" --workdir backend --remote="$SUPABASE_PROJECT_REF" --no-verify-jwt --yes
+          done

@@ -1,6 +1,5 @@
 import { APP_CONFIG } from '../config.js';
 
-const ALLOWED_REDIRECT_HASHES = new Set(['#student', '#schedule', '#favorites', '#credits', '#admin']);
 let clientInstance = null;
 
 export function isSupabaseConfigured() {
@@ -24,12 +23,6 @@ export function getSupabaseClient() {
         },
     });
     return clientInstance;
-}
-
-export function sanitizeRedirectHash(raw) {
-    const hash = String(raw ?? '').trim();
-    const normalized = hash.startsWith('#') ? hash : `#${hash}`;
-    return ALLOWED_REDIRECT_HASHES.has(normalized) ? normalized : '#student';
 }
 
 export async function signInWithAccountId({ identifier, password }) {
@@ -69,6 +62,22 @@ export async function signOutUser() {
     const client = getSupabaseClient();
     const { error } = await client.auth.signOut();
     if (error) throw new Error(error.message || '登出失敗');
+}
+
+export async function changeOwnPassword({ accountId, currentPassword, newPassword }) {
+    if (!isSupabaseConfigured()) {
+        throw new Error('系統尚未設定後端連線參數。');
+    }
+    const cleanNew = String(newPassword ?? '');
+    if (cleanNew.length < 8 || cleanNew.length > 128) {
+        throw new Error('新密碼長度須介於 8 至 128 字元。');
+    }
+    if (accountId) {
+        await signInWithAccountId({ identifier: accountId, password: String(currentPassword ?? '') });
+    }
+    const client = getSupabaseClient();
+    const { error } = await client.auth.updateUser({ password: cleanNew });
+    if (error) throw new Error(error.message || '密碼修改失敗，請稍後再試。');
 }
 
 export async function getAccessToken() {

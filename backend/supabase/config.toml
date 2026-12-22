@@ -22,7 +22,7 @@ port = 54323
 [auth]
 enabled = true
 site_url = "http://127.0.0.1:8765"
-additional_redirect_urls = ["https://132214221.github.io/classpro/"]
+additional_redirect_urls = ["http://127.0.0.1:8765/", "http://localhost:8765/"]
 jwt_expiry = 3600
 enable_refresh_token_rotation = true
 refresh_token_reuse_interval = 10

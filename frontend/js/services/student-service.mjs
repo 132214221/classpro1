@@ -26,8 +26,12 @@ export async function removeFavorite(courseId) {
     return data;
 }
 
-export async function fetchTimetables() {
-    const { data } = await apiRequest('/timetables', { requireAuth: true });
+export async function fetchTimetables({ includeFirstDetail = false } = {}) {
+    const qs = includeFirstDetail ? '?includeFirstDetail=1' : '';
+    const { data, meta } = await apiRequest(`/timetables${qs}`, { requireAuth: true });
+    if (includeFirstDetail) {
+        return { plans: data ?? [], firstDetail: meta?.firstDetail ?? null };
+    }
     return data;
 }
 

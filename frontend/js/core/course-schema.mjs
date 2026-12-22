@@ -18,6 +18,41 @@ export function buildCourseKey(semester, fullCode) {
     return `${String(semester ?? '').trim()}:${String(fullCode ?? '').trim().toUpperCase()}`;
 }
 
+export function parseIndexRangeList(text, max, label = '清單') {
+    const values = new Set();
+    for (const part of String(text ?? '').split(/[,、]/u)) {
+        const trimmed = part.trim();
+        if (!trimmed) continue;
+        const match = /^(\d+)(?:\s*[~-]\s*(\d+))?$/u.exec(trimmed);
+        if (!match) {
+            throw new TypeError(`欄位「${label}」格式不符。`);
+        }
+        const start = Number(match[1]);
+        const end = Number(match[2] ?? match[1]);
+        if (start < 1 || start > end || end > max) {
+            throw new TypeError(`欄位「${label}」數值須介於 1 至 ${max}。`);
+        }
+        for (let i = start; i <= end; i++) values.add(i);
+    }
+    if (!values.size) {
+        throw new TypeError(`欄位「${label}」不可為空。`);
+    }
+    return [...values].sort((a, b) => a - b);
+}
+
+export function parseWorkbookWeeks(text) {
+    const normalized = String(text ?? '').normalize('NFKC').trim();
+    if (!normalized) return null;
+    if (normalized === `全${WEEKS_PER_SEMESTER}週`) {
+        return Array.from({ length: WEEKS_PER_SEMESTER }, (_, index) => index + 1);
+    }
+    const match = /^第(.+)週$/u.exec(normalized);
+    if (!match) {
+        throw new TypeError('欄位「上課週次」格式不符。');
+    }
+    return parseIndexRangeList(match[1], WEEKS_PER_SEMESTER, '上課週次');
+}
+
 export function countBySemester(courses) {
     const totals = new Map();
     for (const course of courses) {

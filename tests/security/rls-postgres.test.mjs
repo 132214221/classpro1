@@ -46,7 +46,7 @@ async function execSqlFile(relPath) {
     ], content);
 }
 
-test('PostgreSQL 實機驗證：RLS 隔離、角色防竄改、跨學期限制、衝堂檢查與審核交易', { timeout: 60_000 }, async t => {
+test('PostgreSQL 實機驗證：RLS 隔離、角色防竄改、跨學期限制、衝堂檢查與正式修課紀錄交易', { timeout: 60_000 }, async t => {
     await exec('docker', [
         'run', '--rm', '--name', containerName,
         '-e', 'POSTGRES_PASSWORD=rls_test_only_pw',
@@ -95,13 +95,13 @@ test('PostgreSQL 實機驗證：RLS 隔離、角色防竄改、跨學期限制�
     // 1. 註冊觸發器必須忽略 metadata 中的 role='admin'，強制建為 student，並寫入 account_id
     await psql(`
         INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
-        ('${stuA}', 'stua@ntunhs.edu.tw', '{"full_name":"學生甲","account_id":"132214202","role":"admin","department_code":"22140","admission_year":"113"}'::jsonb),
+        ('${stuA}', 'stua@ntunhs.edu.tw', '{"full_name":"學生甲","account_id":"113214001","role":"admin","department_code":"22140","admission_year":"113"}'::jsonb),
         ('${stuB}', 'stub@ntunhs.edu.tw', '{"full_name":"學生乙","account_id":"113214002","department_code":"11120","admission_year":"114"}'::jsonb),
         ('${adminId}', 'admin@ntunhs.edu.tw', '{"full_name":"管理員"}'::jsonb);
     `);
 
     const rolesAfterSignup = await psql(`SELECT id || ':' || role || ':' || coalesce(account_id,'') FROM public.profiles ORDER BY email;`);
-    assert.match(rolesAfterSignup, new RegExp(`${stuA}:student:132214202`));
+    assert.match(rolesAfterSignup, new RegExp(`${stuA}:student:113214001`));
     assert.match(rolesAfterSignup, new RegExp(`${adminId}:student:`));
 
     // 僅受信任後端維運 RPC 可提權示範管理員
@@ -165,29 +165,14 @@ test('PostgreSQL 實機驗證：RLS 隔離、角色防竄改、跨學期限制�
         COMMIT;
     `, { expectFail: true });
 
-    await psql(`
-        BEGIN;
-        ${stuACtx}
-        INSERT INTO public.student_course_submissions (user_id, course_name, course_code, semester, credits, course_type, review_status)
-        VALUES ('${stuA}', '偷跑審核', 'C001', '1151', 3, 'required', 'approved');
-        COMMIT;
-    `, { expectFail: true });
-
     const stuAReqCount = await psql(`BEGIN; ${stuACtx} SELECT count(*) FROM public.graduation_requirements; COMMIT;`);
     assert.equal(stuAReqCount, '1');
 
-    const subIdOut = await psql(`
-        BEGIN;
-        ${stuACtx}
-        INSERT INTO public.student_course_submissions (user_id, course_name, course_code, semester, credits, course_type, claimed_status)
-        VALUES ('${stuA}', '測試公開課', 'C001', '1151', 3, 'required', 'passed')
-        RETURNING id;
-        COMMIT;
-    `);
-    const subId = subIdOut.split('\n').find(line => /^[0-9a-f-]{36}$/i.test(line.trim()));
-    assert.ok(subId, `Expected submission UUID, got: ${subIdOut}`);
-
-    await psql(`BEGIN; ${stuACtx} SELECT public.rpc_review_submission('${stuA}', '${subId}', 'approved', '自己核准'); COMMIT;`, { expectFail: true });
+    // 學生不可越權呼叫管理員或 service_role 專用 RPC
+    await psql(`BEGIN; ${stuACtx} SELECT public.rpc_admin_upsert_completed_course('${stuA}', NULL, '${stuA}', NULL, 'C001', '作弊課', '1151', 'regular', 3, 'required', 'major_required', '99', 'passed'); COMMIT;`, { expectFail: true });
+    await psql(`BEGIN; ${stuACtx} SELECT public.rpc_get_catalog_options(); COMMIT;`, { expectFail: true });
+    await psql(`BEGIN; ${stuACtx} SELECT public.rpc_get_semester_courses('1151'); COMMIT;`, { expectFail: true });
+    await psql(`BEGIN; ${stuACtx} SELECT public.rpc_get_semester_course_details('1151'); COMMIT;`, { expectFail: true });
 
     // 5. 課表擁有權、跨學期 FK 防護與衝堂檢查
     const ttOut = await psql(`
@@ -210,13 +195,35 @@ test('PostgreSQL 實機驗證：RLS 隔離、角色防竄改、跨學期限制�
     const adminCtx = `SET LOCAL ROLE authenticated; DO $$ BEGIN PERFORM set_config('request.jwt.claim.sub', '${adminId}', true); END $$;`;
     const adminSeesTT = await psql(`BEGIN; ${adminCtx} SELECT count(*) FROM public.timetables; COMMIT;`);
     assert.equal(adminSeesTT, '0');
+    await psql(`BEGIN; ${adminCtx} INSERT INTO public.favorites (user_id, course_id) VALUES ('${adminId}', '${pubCourseId}'); COMMIT;`, { expectFail: true });
+    await psql(`BEGIN; ${adminCtx} INSERT INTO public.timetables (user_id, name, semester) VALUES ('${adminId}', '管理員課表', '1152'); COMMIT;`, { expectFail: true });
+    await psql(`SELECT public.rpc_add_timetable_course('${adminId}', '${ttId}', '${pubCourseId}');`, { expectFail: true });
 
-    // 6. 管理員核可申報交易 -> 原子產生正式紀錄與 audit_logs，且不可重複審核
-    await psql(`SELECT public.rpc_review_submission('${adminId}', '${subId}', 'approved', '確認通過');`);
+    // 6. 管理員維護正式修課紀錄 RPC（新增、版本衝突防護、作廢）與高速目錄 RPC 驗證
+    const recOut = await psql(`
+        SELECT (public.rpc_admin_upsert_completed_course(
+            '${adminId}', NULL, '${stuA}', NULL, 'C001', '測試公開課', '1151', 'regular', 3, 'required', 'major_required', '88', 'passed'
+        )) ->> 'id';
+    `);
+    const recId = recOut.split('\n').find(line => /^[0-9a-f-]{36}$/i.test(line.trim()));
+    assert.ok(recId, `Expected completed_course UUID, got: ${recOut}`);
+
     const completedCount = await psql(`BEGIN; ${stuACtx} SELECT count(*) FROM public.completed_courses; COMMIT;`);
     assert.equal(completedCount, '1');
-    await psql(`SELECT public.rpc_review_submission('${adminId}', '${subId}', 'approved', '重複送出');`, { expectFail: true });
+    const stuBCompletedCount = await psql(`BEGIN; ${stuBCtx} SELECT count(*) FROM public.completed_courses; COMMIT;`);
+    assert.equal(stuBCompletedCount, '0');
 
-    const auditCount = await psql(`SELECT count(*) FROM public.audit_logs WHERE action = 'submission.approved';`);
-    assert.equal(auditCount, '1');
+    await psql(`SELECT public.rpc_admin_void_completed_course('${adminId}', '${recId}', '測試作廢', 999);`, { expectFail: true });
+    await psql(`SELECT public.rpc_admin_void_completed_course('${adminId}', '${recId}', '測試作廢', 1);`);
+    const afterVoidCount = await psql(`BEGIN; ${stuACtx} SELECT count(*) FROM public.completed_courses; COMMIT;`);
+    assert.equal(afterVoidCount, '0');
+
+    const auditCount = await psql(`SELECT count(*) FROM public.audit_logs WHERE action IN ('completed_course.create', 'completed_course.void');`);
+    assert.equal(auditCount, '2');
+
+    const catalogOpts = await psql(`BEGIN; SET LOCAL ROLE service_role; SELECT (public.rpc_get_catalog_options() -> 'semesters')::text; COMMIT;`);
+    assert.match(catalogOpts, /1151/u);
+
+    const semDetails = await psql(`BEGIN; SET LOCAL ROLE service_role; SELECT jsonb_array_length(public.rpc_get_semester_course_details('1151')); COMMIT;`);
+    assert.equal(semDetails, '2');
 });

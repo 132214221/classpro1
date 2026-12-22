@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="css/account.css">
     <link rel="stylesheet" href="css/credits.css">
     <link rel="stylesheet" href="css/responsive.css">
-    <script defer src="assets/vendor/spreadsheet-file-reader.min.js"></script>
+    <link rel="stylesheet" href="css/animations.css">
     <script defer src="assets/vendor/supabase.min.js"></script>
     <script type="module" src="js/app.mjs"></script>
 </head>
@@ -57,6 +57,7 @@
         <div class="page-heading">
             <h1 id="search-title" tabindex="-1">課程查詢</h1>
             <div class="sort-bar">
+                <label class="check-option inline-check"><input id="filter-no-conflict" type="checkbox"><span>只看可排（無衝堂）</span></label>
                 <label>排序
                     <select id="sort-select" name="sort" form="search-form">
                         <option value="default">預設順序</option>
@@ -92,9 +93,9 @@
                         <label>班組<input name="classGroup" maxlength="24"></label>
                         <label>教室編號<input name="room" maxlength="128"></label>
                         <label>科目編號<input name="code" maxlength="24"></label>
-                        <label>課別名稱<select id="filter-category" name="categories"><option value="">不限課別名稱</option></select></label>
+                        <label>授課教師<input name="teacher" maxlength="120"></label>
                     </div>
-                    <div class="panel-actions"><button id="clear-advanced" type="button" class="button">清除進階條件</button><div><button id="cancel-advanced" type="button" class="button">取消</button><button type="submit" class="button primary">套用並查詢</button></div></div>
+                    <div class="panel-actions"><button id="clear-advanced" type="button" class="button">清除進階條件</button><div><button id="cancel-advanced" type="button" class="button">取消</button><button class="button primary" type="submit">套用查詢</button></div></div>
                 </div>
             </fieldset>
         </form>
@@ -138,6 +139,7 @@
                     <label class="week-select">週次<select id="week-select"><option value="all">全學期</option></select></label>
                     <div class="view-switch" aria-label="課表顯示方式"><button type="button" data-view="week" aria-pressed="true">週課表</button><button type="button" data-view="list" aria-pressed="false">課程清單</button></div>
                     <button id="export-plan" class="button small" type="button"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"></use></svg>匯出 XLS</button>
+                    <button id="export-plan-ics" class="button small" type="button">匯出 .ics</button>
                     <button id="print-plan" class="button small" type="button">列印課表</button>
                 </div>
             </div>
@@ -191,7 +193,10 @@
             </section>
 
             <section id="admin-import-panel" class="demo-panel" hidden>
-                <div class="demo-heading"><h2>試算表批次匯入</h2></div>
+                <div class="demo-heading">
+                    <h2>試算表批次匯入</h2>
+                    <button id="import-template-btn" type="button" class="button small">下載匯入範本</button>
+                </div>
                 <div class="demo-form">
                     <label>選擇試算表 (.xlsx)<input id="import-file-input" type="file" accept=".xlsx"></label>
                     <div class="demo-actions">
@@ -217,6 +222,7 @@
                 <div class="demo-table-wrap">
                     <table class="demo-table"><thead><tr><th scope="col">學號</th><th scope="col">姓名</th><th scope="col">系所／入學年</th><th scope="col">操作</th></tr></thead><tbody id="admin-student-rows"></tbody></table>
                 </div>
+                <div class="results-pager"><span id="admin-student-count" aria-live="polite"></span><div><button id="admin-student-prev" class="button small" type="button">上一頁</button><button id="admin-student-next" class="button small" type="button">下一頁</button></div></div>
                 <div id="admin-student-detail" hidden>
                     <h3 id="admin-selected-student"></h3>
                     <form id="admin-student-profile-form" class="demo-form">
@@ -224,7 +230,11 @@
                         <label>系所<select name="department_id"></select></label>
                         <label>入學年度（民國年）<input name="admission_year" type="number" min="90" max="200"></label>
                         <label class="check-option"><input name="is_active" type="checkbox">啟用</label>
-                        <div class="demo-actions"><button type="submit" class="button primary">儲存學籍</button><button id="admin-add-completed-btn" type="button" class="button">新增修課紀錄</button></div>
+                        <div class="demo-actions">
+                            <button type="submit" class="button primary">儲存學籍</button>
+                            <button id="admin-add-completed-btn" type="button" class="button">新增修課紀錄</button>
+                            <button id="admin-import-transcript-btn" type="button" class="button">批次匯入 CSV</button>
+                        </div>
                     </form>
                     <div class="demo-table-wrap">
                         <table class="demo-table"><thead><tr><th scope="col">學期</th><th scope="col">課程名稱／代碼</th><th scope="col">修別／學分</th><th scope="col">成績</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead><tbody id="admin-completed-rows"></tbody></table>
@@ -250,10 +260,12 @@
                 <div class="demo-table-wrap">
                     <table class="demo-table"><thead><tr><th scope="col">學號／帳號</th><th scope="col">姓名</th><th scope="col">角色</th><th scope="col">狀態</th></tr></thead><tbody id="admin-all-users-rows"></tbody></table>
                 </div>
+                <div class="results-pager"><span id="admin-user-count" aria-live="polite"></span><div><button id="admin-user-prev" class="button small" type="button">上一頁</button><button id="admin-user-next" class="button small" type="button">下一頁</button></div></div>
                 <h3>操作稽核紀錄</h3>
                 <div class="demo-table-wrap">
                     <table class="demo-table"><thead><tr><th scope="col">時間</th><th scope="col">動作</th><th scope="col">對象</th><th scope="col">結果</th></tr></thead><tbody id="admin-audit-rows"></tbody></table>
                 </div>
+                <div class="results-pager"><span id="admin-audit-count" aria-live="polite"></span><div><button id="admin-audit-prev" class="button small" type="button">上一頁</button><button id="admin-audit-next" class="button small" type="button">下一頁</button></div></div>
             </section>
         </div>
     </section>
@@ -262,7 +274,7 @@
 
 <dialog id="catalog-editor" class="detail-dialog" aria-labelledby="catalog-editor-title">
     <form id="catalog-editor-form" autocomplete="off">
-        <div class="dialog-heading"><h2 id="catalog-editor-title">新增課程</h2><button type="button" data-close-dialog class="button small">關閉</button></div>
+        <div class="dialog-heading"><h2 id="catalog-editor-title">新增班別</h2><button type="button" data-close-dialog class="button small">關閉</button></div>
         <div class="dialog-body">
             <div class="demo-form">
                 <label>開課學期<input name="semester" required inputmode="numeric" maxlength="4" pattern="[0-9]{3}[12]"></label>
@@ -278,8 +290,27 @@
                 <label>課別名稱<input name="type" required maxlength="80"></label>
                 <label>學分<input name="credits" type="number" min="0" step="0.01" required></label>
                 <label>時數／週<input name="hours" type="number" min="0" step="0.01" required></label>
+                <label>主開課教師<input name="mainTeacher" maxlength="120"></label>
+                <label>授課教師<input name="teachers" maxlength="1000"></label>
+                <label>上課人數<input name="enrollmentTotal" type="number" min="0" max="10000" step="1"></label>
+                <label>男學生人數<input name="enrollmentMale" type="number" min="0" max="10000" step="1"></label>
+                <label>女學生人數<input name="enrollmentFemale" type="number" min="0" max="10000" step="1"></label>
+                <label>編號<input name="sourceSerial" maxlength="24"></label>
                 <label class="check-option"><input name="closed" type="checkbox">已關課</label>
             </div>
+            <label>課表備註<textarea name="remarks" rows="3" maxlength="2000"></textarea></label>
+            <label>課程中文摘要<textarea name="chineseSummary" rows="3" maxlength="8000"></textarea></label>
+            <label>課程英文摘要<textarea name="englishSummary" rows="3" maxlength="8000"></textarea></label>
+            <details class="detail-old-codes">
+                <summary>舊制代碼欄位（選填）</summary>
+                <div class="demo-form">
+                    <label>主開課教師代碼(舊碼)<input name="oldMainTeacherCode" maxlength="40"></label>
+                    <label>授課教師代碼(舊碼)<input name="oldTeacherCodes" maxlength="1000"></label>
+                    <label>科目代碼(舊碼)<input name="oldSubjectCode" maxlength="40"></label>
+                    <label>課表代碼(舊碼)<input name="oldScheduleCode" maxlength="40"></label>
+                    <label>課表名稱(舊碼)<input name="oldScheduleName" maxlength="80"></label>
+                </div>
+            </details>
             <h3>上課時段</h3>
             <div id="catalog-editor-slots"></div>
             <button id="catalog-add-slot" type="button" class="button small">新增時段</button>
@@ -321,8 +352,23 @@
     <div id="detail-actions" class="dialog-actions"></div>
 </dialog>
 
+<dialog id="password-dialog" class="form-dialog" aria-labelledby="password-dialog-title">
+    <form id="password-form" method="post" autocomplete="off">
+        <input type="hidden" name="csrf_token" value="">
+        <div class="dialog-heading"><h2 id="password-dialog-title">修改密碼</h2><button type="button" data-close-dialog class="button small">關閉</button></div>
+        <div class="dialog-body">
+            <label>目前密碼<input name="current_password" type="password" required autocomplete="current-password" minlength="8" maxlength="128"></label>
+            <label>新密碼（至少 8 碼）<input name="new_password" type="password" required autocomplete="new-password" minlength="8" maxlength="128"></label>
+            <label>確認新密碼<input name="confirm_password" type="password" required autocomplete="new-password" minlength="8" maxlength="128"></label>
+            <p id="password-form-error" class="notice danger" role="alert" hidden></p>
+        </div>
+        <div class="dialog-actions"><button type="button" class="button" data-close-dialog>取消</button><button id="password-save-btn" type="submit" class="button primary">儲存新密碼</button></div>
+    </form>
+</dialog>
+
 <dialog id="admin-create-student-dialog" class="form-dialog" aria-labelledby="admin-create-student-title">
-    <form id="admin-create-student-form" autocomplete="off">
+    <form id="admin-create-student-form" method="post" autocomplete="off">
+        <input type="hidden" name="csrf_token" value="">
         <div class="dialog-heading"><h2 id="admin-create-student-title">配發學生帳號</h2><button type="button" data-close-dialog class="button small">關閉</button></div>
         <div class="dialog-body">
             <label>學號<input name="account_id" required maxlength="32" pattern="[A-Za-z0-9_.-]{4,32}"></label>
@@ -354,6 +400,18 @@
     </form>
 </dialog>
 
+<dialog id="admin-import-transcript-dialog" class="form-dialog" aria-labelledby="admin-transcript-csv-title">
+    <form id="admin-transcript-csv-form">
+        <div class="dialog-heading"><h2 id="admin-transcript-csv-title">批次匯入修課 CSV</h2><button type="button" data-close-dialog class="button small">關閉</button></div>
+        <div class="dialog-body">
+            <p class="field-help">每行一筆，格式：學期,科目代碼,課程名稱,學分,修別(required/elective),分類,成績,狀態(passed/failed)</p>
+            <label>CSV 內容<textarea id="admin-transcript-csv-text" rows="8" required></textarea></label>
+            <p id="admin-transcript-csv-error" class="notice danger" role="alert" hidden></p>
+        </div>
+        <div class="dialog-actions"><button type="button" class="button" data-close-dialog>取消</button><button type="submit" class="button primary">批次匯入</button></div>
+    </form>
+</dialog>
+
 <dialog id="admin-req-dialog" class="form-dialog" aria-labelledby="admin-req-dialog-title">
     <form id="admin-req-form">
         <div class="dialog-heading"><h2 id="admin-req-dialog-title">畢業學分門檻</h2><button type="button" data-close-dialog class="button small">關閉</button></div>
@@ -366,7 +424,7 @@
             <label>通識需求<input name="required_general" type="number" min="0" max="300" step="0.01"></label>
             <label>重修採計<select name="retake_policy"><option value="highest_credits_latest">取通過且最高學分（同分取最新）</option><option value="latest_passed">取最新通過</option><option value="first_passed">取首次通過</option></select></label>
             <label>備註<input name="rule_note" maxlength="500"></label>
-            <p id="admin-req-error" class="notice danger" role="alert" hidden></p>
+            <p id="admin-req-error" class="notice danger" role="alert" tabindex="-1" hidden></p>
         </div>
         <div class="dialog-actions"><button type="button" class="button" data-close-dialog>取消</button><button type="submit" class="button primary">儲存</button></div>
     </form>

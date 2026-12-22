@@ -7,14 +7,15 @@ const spreadsheet = require('../frontend/assets/vendor/spreadsheet-file-reader.m
 import {
     DAYS_PER_WEEK,
     PERIODS_PER_DAY,
-    WEEKS_PER_SEMESTER,
     buildCourseKey,
     countBySemester,
+    parseIndexRangeList,
+    parseWorkbookWeeks,
 } from '../frontend/js/core/course-schema.mjs';
 import { createEmptyCatalogDocument, validateCatalogDocument } from '../frontend/js/core/catalog-validator.mjs';
 
 const COURSE_SHEET = '課程查詢';
-const PUBLIC_COLUMNS = Object.entries({
+const REQUIRED_COLUMNS = Object.entries({
     semester: '學期',
     fullCode: '科目代碼(新碼全碼)',
     departmentName: '系所',
@@ -35,6 +36,23 @@ const PUBLIC_COLUMNS = Object.entries({
     room: '上課地點',
 });
 
+const OPTIONAL_COLUMNS = Object.entries({
+    sourceSerial: '編號',
+    mainTeacher: '主開課教師姓名',
+    teachers: '授課教師姓名',
+    enrollmentTotal: '上課人數',
+    enrollmentMale: '男學生上課人數',
+    enrollmentFemale: '女學生上課人數',
+    remarks: '課表備註',
+    chineseSummary: '課程中文摘要',
+    englishSummary: '課程英文摘要',
+    oldMainTeacherCode: '主開課教師代碼(舊碼)',
+    oldSubjectCode: '科目代碼(舊碼)',
+    oldScheduleCode: '課表代碼(舊碼)',
+    oldScheduleName: '課表名稱(舊碼)',
+    oldTeacherCodes: '授課教師代碼(舊碼)',
+});
+
 const { decode_range: decodeRange, encode_cell: encodeCell } = spreadsheet.utils;
 
 function requireInput(condition, message) {
@@ -53,8 +71,11 @@ function readSheet(bytes) {
     return sheet;
 }
 
-function publicColumns(sheet, range) {
-    const requested = new Set(PUBLIC_COLUMNS.map(([, heading]) => heading));
+function workbookColumns(sheet, range) {
+    const requested = new Set([
+        ...REQUIRED_COLUMNS.map(([, heading]) => heading),
+        ...OPTIONAL_COLUMNS.map(([, heading]) => heading),
+    ]);
     const indexes = new Map();
     for (let c = range.s.c; c <= range.e.c; c++) {
         const heading = sheet[encodeCell({ r: range.s.r, c })]?.v;
@@ -62,10 +83,14 @@ function publicColumns(sheet, range) {
         requireInput(!indexes.has(heading), `工作表欄位「${heading}」重複。`);
         indexes.set(heading, c);
     }
-    return PUBLIC_COLUMNS.map(([key, heading]) => {
+    const required = REQUIRED_COLUMNS.map(([key, heading]) => {
         requireInput(indexes.has(heading), `工作表缺少「${heading}」欄位。`);
         return { key, heading, c: indexes.get(heading) };
     });
+    const optional = OPTIONAL_COLUMNS
+        .filter(([, heading]) => indexes.has(heading))
+        .map(([key, heading]) => ({ key, heading, c: indexes.get(heading) }));
+    return [...required, ...optional];
 }
 
 function readCell(cell, heading) {
@@ -83,49 +108,61 @@ function decimal(text, heading) {
     return value;
 }
 
-function indexList(text, max, heading) {
-    const values = new Set();
-    for (const part of text.split(',')) {
-        const match = /^(\d+)(?:\s*[~-]\s*(\d+))?$/u.exec(part.trim());
-        requireInput(match, `欄位「${heading}」的節次或週次格式不符。`);
-        const start = Number(match[1]);
-        const end = Number(match[2] ?? match[1]);
-        requireInput(start >= 1 && start <= end && end <= max, `欄位「${heading}」的範圍不符。`);
-        for (let index = start; index <= end; index++) values.add(index);
-    }
-    return [...values].sort((a, b) => a - b);
-}
-
-function parseWeeks(text) {
-    const normalized = text.normalize('NFKC');
-    if (normalized === `全${WEEKS_PER_SEMESTER}週`) {
-        return Array.from({ length: WEEKS_PER_SEMESTER }, (_, index) => index + 1);
-    }
-    const match = /^第(.+)週$/u.exec(normalized);
-    requireInput(match, '欄位「上課週次」格式不符。');
-    return indexList(match[1], WEEKS_PER_SEMESTER, '上課週次');
+function integerCount(text, heading) {
+    if (!text) return 0;
+    const value = Number(text);
+    requireInput(/^\d+$/u.test(text) && Number.isSafeInteger(value) && value >= 0, `欄位「${heading}」須為非負整數。`);
+    return value;
 }
 
 function parseMeeting({ day, periodsText, weeksText, room }) {
     if (![day, periodsText, weeksText, room].some(Boolean)) return null;
     const weekday = Number(day);
     requireInput(/^\d+$/u.test(day) && weekday >= 1 && weekday <= DAYS_PER_WEEK, '欄位「上課星期」須為有效星期。');
-    const periods = indexList(periodsText.normalize('NFKC'), PERIODS_PER_DAY, '上課節次');
-    return { day: weekday, periods, periodsText, weeks: parseWeeks(weeksText), weeksText, room };
+    const periods = parseIndexRangeList(periodsText.normalize('NFKC'), PERIODS_PER_DAY, '上課節次');
+    return { day: weekday, periods, periodsText, weeks: parseWorkbookWeeks(weeksText), weeksText, room };
 }
 
 function collectCourse(groups, departments, row) {
     const meeting = parseMeeting(row);
-    const { departmentName, day, periodsText, weeksText, room, credits, hours, ...fields } = row;
+    const {
+        departmentName, day, periodsText, weeksText, room, credits, hours,
+        sourceSerial, enrollmentTotal, enrollmentMale, enrollmentFemale,
+        ...fields
+    } = row;
     requireInput(departmentName, '欄位「系所」不得空白。');
     const code = fields.departmentCode;
     requireInput(!departments.has(code) || departments.get(code) === departmentName, '同一系所代碼對應不同名稱。');
     departments.set(code, departmentName);
 
     const id = buildCourseKey(fields.semester, fields.fullCode);
-    const course = { id, ...fields, credits: decimal(credits, '學分數'), hours: decimal(hours, '上課時數/週') };
-    const entry = groups.get(id) ?? { course: { ...course, closed: false, meetings: [] }, meetingKeys: new Set() };
-    requireInput(Object.keys(course).every(key => course[key] === entry.course[key]), '同一學期與班別全碼的課程欄位互相矛盾。');
+    const course = {
+        id,
+        ...fields,
+        credits: decimal(credits, '學分數'),
+        hours: decimal(hours, '上課時數/週'),
+        ...(sourceSerial !== undefined ? { sourceSerial } : {}),
+        ...(enrollmentTotal !== undefined ? { enrollmentTotal: integerCount(enrollmentTotal, '上課人數') } : {}),
+        ...(enrollmentMale !== undefined ? { enrollmentMale: integerCount(enrollmentMale, '男學生上課人數') } : {}),
+        ...(enrollmentFemale !== undefined ? { enrollmentFemale: integerCount(enrollmentFemale, '女學生上課人數') } : {}),
+    };
+
+    const existing = groups.get(id);
+    if (existing) {
+        const coreKeys = [
+            'semester', 'fullCode', 'departmentCode', 'code', 'section', 'grade',
+            'classGroup', 'name', 'englishName', 'credits', 'hours', 'typeCode', 'type',
+        ];
+        requireInput(coreKeys.every(key => course[key] === existing.course[key]), '同一學期與班別全碼的課程欄位互相矛盾。');
+        const mergeTextKeys = [
+            'sourceSerial', 'mainTeacher', 'teachers', 'remarks', 'chineseSummary', 'englishSummary',
+            'oldMainTeacherCode', 'oldSubjectCode', 'oldScheduleCode', 'oldScheduleName', 'oldTeacherCodes',
+        ];
+        for (const k of mergeTextKeys) {
+            if (!existing.course[k] && course[k]) existing.course[k] = course[k];
+        }
+    }
+    const entry = existing ?? { course: { ...course, closed: false, meetings: [] }, meetingKeys: new Set() };
     groups.set(id, entry);
     if (!meeting) return;
     const key = JSON.stringify([meeting.day, meeting.periods, meeting.weeks, meeting.room]);
@@ -136,13 +173,12 @@ function collectCourse(groups, departments, row) {
 
 function collectSheet(sheet) {
     const range = decodeRange(sheet['!ref']);
-    const columns = publicColumns(sheet, range);
+    const columns = workbookColumns(sheet, range);
     const groups = new Map();
     const departments = new Map();
     let incomingRows = 0;
     for (let r = range.s.r + 1; r <= range.e.r; r++) {
         try {
-            // Read only the 18 public cells; never touch private teacher/headcount/remark cells.
             const row = Object.fromEntries(columns.map(({ key, heading, c }) => [key, readCell(sheet[encodeCell({ r, c })], heading)]));
             if (!Object.values(row).some(Boolean)) continue;
             collectCourse(groups, departments, row);
@@ -191,12 +227,12 @@ function sqlSmallintArray(values) {
     return `ARRAY[${values.map(n => Number(n)).join(',')}]::smallint[]`;
 }
 
-export function renderSanitizedSqlSeed(document) {
+export function renderCourseCatalogSql(document) {
     validateCatalogDocument(document);
     const lines = [
         '-- =============================================================================',
-        '-- 由 scripts/import-course-workbook.mjs 自動產生之去敏課程 SQL 匯入檔',
-        '-- 僅含 18 欄公開課程欄位，絕無教師姓名、代碼、修課人數、備註或摘要',
+        '-- 由 scripts/import-course-workbook.mjs 自動產生之完整課程 SQL 匯入檔',
+        '-- 含全部 32 欄課程、教師、人數、課表備註、中英文摘要與舊碼資訊',
         '-- =============================================================================',
         'BEGIN;',
         '',
@@ -229,19 +265,31 @@ export function renderSanitizedSqlSeed(document) {
         lines.push(
             'INSERT INTO public.courses ('
             + 'course_key, semester, full_code, course_code, section, course_name, english_name, '
-            + 'department_id, subject_id, credits, hours, course_type_code, course_type, grade, class_group, is_closed, is_archived'
+            + 'department_id, subject_id, credits, hours, course_type_code, course_type, grade, class_group, is_closed, is_archived, '
+            + 'source_serial, main_teacher, teachers, enrollment_total, enrollment_male, enrollment_female, '
+            + 'remarks, chinese_summary, english_summary, old_main_teacher_code, old_subject_code, old_schedule_code, old_schedule_name, old_teacher_codes'
             + ') SELECT '
             + `${sqlLiteral(c.id)}, ${sqlLiteral(c.semester)}, ${sqlLiteral(c.fullCode)}, ${sqlLiteral(c.code)}, `
             + `${sqlLiteral(c.section)}, ${sqlLiteral(c.name)}, ${sqlLiteral(c.englishName)}, `
             + `(SELECT id FROM public.departments WHERE department_code = ${sqlLiteral(c.departmentCode)}), `
             + `(SELECT id FROM public.course_subjects WHERE canonical_key = ${sqlLiteral(canonical)}), `
             + `${Number(c.credits)}, ${Number(c.hours)}, ${sqlLiteral(c.typeCode)}, ${sqlLiteral(c.type)}, `
-            + `${sqlLiteral(c.grade)}, ${sqlLiteral(c.classGroup)}, ${Boolean(c.closed)}, ${Boolean(c.archived)} `
+            + `${sqlLiteral(c.grade)}, ${sqlLiteral(c.classGroup)}, ${Boolean(c.closed)}, ${Boolean(c.archived)}, `
+            + `${sqlLiteral(c.sourceSerial ?? '')}, ${sqlLiteral(c.mainTeacher ?? '')}, ${sqlLiteral(c.teachers ?? '')}, `
+            + `${Number(c.enrollmentTotal ?? 0)}, ${Number(c.enrollmentMale ?? 0)}, ${Number(c.enrollmentFemale ?? 0)}, `
+            + `${sqlLiteral(c.remarks ?? '')}, ${sqlLiteral(c.chineseSummary ?? '')}, ${sqlLiteral(c.englishSummary ?? '')}, `
+            + `${sqlLiteral(c.oldMainTeacherCode ?? '')}, ${sqlLiteral(c.oldSubjectCode ?? '')}, `
+            + `${sqlLiteral(c.oldScheduleCode ?? '')}, ${sqlLiteral(c.oldScheduleName ?? '')}, ${sqlLiteral(c.oldTeacherCodes ?? '')} `
             + 'ON CONFLICT (course_key) DO UPDATE SET '
             + 'course_code = EXCLUDED.course_code, section = EXCLUDED.section, course_name = EXCLUDED.course_name, '
             + 'english_name = EXCLUDED.english_name, department_id = EXCLUDED.department_id, subject_id = EXCLUDED.subject_id, '
             + 'credits = EXCLUDED.credits, hours = EXCLUDED.hours, course_type_code = EXCLUDED.course_type_code, '
-            + 'course_type = EXCLUDED.course_type, grade = EXCLUDED.grade, class_group = EXCLUDED.class_group;',
+            + 'course_type = EXCLUDED.course_type, grade = EXCLUDED.grade, class_group = EXCLUDED.class_group, '
+            + 'source_serial = EXCLUDED.source_serial, main_teacher = EXCLUDED.main_teacher, teachers = EXCLUDED.teachers, '
+            + 'enrollment_total = EXCLUDED.enrollment_total, enrollment_male = EXCLUDED.enrollment_male, enrollment_female = EXCLUDED.enrollment_female, '
+            + 'remarks = EXCLUDED.remarks, chinese_summary = EXCLUDED.chinese_summary, english_summary = EXCLUDED.english_summary, '
+            + 'old_main_teacher_code = EXCLUDED.old_main_teacher_code, old_subject_code = EXCLUDED.old_subject_code, '
+            + 'old_schedule_code = EXCLUDED.old_schedule_code, old_schedule_name = EXCLUDED.old_schedule_name, old_teacher_codes = EXCLUDED.old_teacher_codes;',
         );
 
         lines.push(`DELETE FROM public.course_meetings WHERE course_id = (SELECT id FROM public.courses WHERE course_key = ${sqlLiteral(c.id)});`);
@@ -279,7 +327,7 @@ async function main(args) {
     const previous = previousPath ? parseJson(await readInput(previousPath, '既有目錄')) : createEmptyCatalogDocument();
     const document = convertCourseWorkbook(workbookBytes, previous);
     const content = mode === '--sql'
-        ? renderSanitizedSqlSeed(document)
+        ? renderCourseCatalogSql(document)
         : `${JSON.stringify(document, null, 2)}\n`;
 
     await mkdir(dirname(outputPath), { recursive: true });

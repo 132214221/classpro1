@@ -76,16 +76,35 @@ export function startPreviewServer(directory = serveDir, listenPort = port) {
             const data = await readFile(full);
             res.writeHead(200, safeHeaders(extname(full).toLowerCase()));
             res.end(req.method === 'HEAD' ? undefined : data);
-        } catch {
-            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
-            res.end('Not found');
+        } catch (error) {
+            const isMissing = error?.code === 'ENOENT' || error?.code === 'ENOTDIR';
+            res.writeHead(isMissing ? 404 : 500, {
+                'Content-Type': 'text/plain; charset=utf-8',
+                'X-Content-Type-Options': 'nosniff',
+                'Cache-Control': 'no-store',
+            });
+            res.end(isMissing ? 'Not found' : 'Internal server error');
         }
     });
-    return new Promise(resolveServer => server.listen(listenPort, host, () => resolveServer(server)));
+    return new Promise((resolveServer, rejectServer) => {
+        server.once('error', rejectServer);
+        server.listen(listenPort, host, () => {
+            server.off('error', rejectServer);
+            resolveServer(server);
+        });
+    });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const server = await startPreviewServer();
     const addr = server.address();
     console.log(`預覽伺服器已啟動（${serveDir}）：http://${host}:${addr.port}/`);
+    const close = () => {
+        server.closeIdleConnections?.();
+        server.closeAllConnections?.();
+        server.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 500).unref();
+    };
+    process.on('SIGINT', close);
+    process.on('SIGTERM', close);
 }

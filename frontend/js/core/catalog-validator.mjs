@@ -7,14 +7,18 @@ import {
     TERM_PATTERN,
     WEEKS_PER_SEMESTER,
     buildCourseKey,
-    countBySemester,
 } from './course-schema.mjs';
-import { LEGACY_XLS_TEMPLATE } from './xls-template.mjs';
+import { COURSE_XLS_TEMPLATE } from './xls-template.mjs';
 
 const COURSE_TEXT = ['name', 'grade', 'classGroup', 'typeCode', 'type'];
-const OPTIONAL_TEXT = ['englishName', 'section'];
+const OPTIONAL_TEXT = [
+    'englishName', 'section', 'sourceSerial', 'mainTeacher', 'teachers',
+    'remarks', 'chineseSummary', 'englishSummary',
+    'oldMainTeacherCode', 'oldSubjectCode', 'oldScheduleCode', 'oldScheduleName', 'oldTeacherCodes',
+];
+const OPTIONAL_INT = ['enrollmentTotal', 'enrollmentMale', 'enrollmentFemale'];
 const EDITABLE_FIELDS = new Set([
-    ...COURSE_TEXT, ...OPTIONAL_TEXT, 'code', 'departmentCode', 'credits', 'hours', 'closed', 'meetings',
+    ...COURSE_TEXT, ...OPTIONAL_TEXT, ...OPTIONAL_INT, 'code', 'departmentCode', 'credits', 'hours', 'closed', 'meetings',
 ]);
 const NEW_FIELDS = new Set([...EDITABLE_FIELDS, 'semester', 'fullCode']);
 const COURSE_FIELDS = new Set([...NEW_FIELDS, 'id', 'archived']);
@@ -71,7 +75,8 @@ export function validateCourse(course, departments) {
         requireValue(Object.hasOwn(departments, course.departmentCode), '系所代碼沒有名稱對照。');
     }
     requireValue(COURSE_TEXT.every(key => nonblank(course[key])), '科目名稱、年級、班組與課別不得空白。');
-    requireValue(OPTIONAL_TEXT.every(key => isText(course[key])), '英文名稱與科目組別須為文字。');
+    requireValue(OPTIONAL_TEXT.every(key => !Object.hasOwn(course, key) || isText(course[key])), '英文名稱、教師與備註摘要欄位須為文字。');
+    requireValue(OPTIONAL_INT.every(key => !Object.hasOwn(course, key) || isCount(course[key])), '上課人數須為非負整數。');
     requireValue([course.credits, course.hours].every(nonnegative), '學分及時數須為非負數。');
     requireValue(typeof course.closed === 'boolean', '關課狀態須為布林值。');
     requireValue(!Object.hasOwn(course, 'archived') || typeof course.archived === 'boolean', '下架狀態須為布林值。');
@@ -122,7 +127,7 @@ export function validateCatalogDocument(document) {
 export function createEmptyCatalogDocument() {
     return {
         version: CATALOG_VERSION,
-        excel: structuredClone(LEGACY_XLS_TEMPLATE),
+        excel: structuredClone(COURSE_XLS_TEMPLATE),
         departments: {},
         courses: [],
     };
@@ -130,8 +135,4 @@ export function createEmptyCatalogDocument() {
 
 export function publishedCourses(courses) {
     return courses.filter(course => !course.archived);
-}
-
-export function summarizeCatalogTerms(courses) {
-    return countBySemester(courses);
 }

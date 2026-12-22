@@ -8,7 +8,7 @@ export interface AdminStore {
     listCourses(filters: { q: string; semester: string; state: string; page: number; pageSize: number }): Promise<{ items: Array<Record<string, unknown>>; total: number }>;
     upsertCourse(adminId: string, courseId: string | null, input: Record<string, unknown>, requestId: string): Promise<Record<string, unknown>>;
     setCourseArchived(adminId: string, courseId: string, archived: boolean, version: number | null, requestId: string): Promise<Record<string, unknown>>;
-    exportSafeCatalog(): Promise<Record<string, unknown>>;
+    exportCatalog(): Promise<Record<string, unknown>>;
     createImportPreview(adminId: string, rows: unknown[], requestId: string): Promise<Record<string, unknown>>;
     getImportPreview(adminId: string, batchId: string): Promise<Record<string, unknown> | null>;
     commitImportPreview(adminId: string, batchId: string, requestId: string): Promise<Record<string, unknown>>;
@@ -33,6 +33,9 @@ export function createSupabaseAdminStore(): AdminStore {
                     id, course_key, semester, full_code, course_code, section, course_name, english_name,
                     department_id, credits, hours, course_type_code, course_type, grade, class_group,
                     is_closed, is_archived, version, updated_at,
+                    source_serial, main_teacher, teachers, enrollment_total, enrollment_male, enrollment_female,
+                    remarks, chinese_summary, english_summary,
+                    old_main_teacher_code, old_subject_code, old_schedule_code, old_schedule_name, old_teacher_codes,
                     departments(department_code, department_name),
                     course_meetings(id, weekday, periods, periods_text, weeks, weeks_text, classroom)
                 `, { count: 'exact' });
@@ -42,7 +45,7 @@ export function createSupabaseAdminStore(): AdminStore {
             if (q) {
                 const escaped = escapeLikePattern(normalizeSearchText(q));
                 query = query.or(
-                    `course_name.ilike.%${escaped}%,english_name.ilike.%${escaped}%,full_code.ilike.%${escaped}%,course_code.ilike.%${escaped}%`,
+                    `course_name.ilike.%${escaped}%,english_name.ilike.%${escaped}%,full_code.ilike.%${escaped}%,course_code.ilike.%${escaped}%,main_teacher.ilike.%${escaped}%,teachers.ilike.%${escaped}%`,
                 );
             }
             const start = (page - 1) * pageSize;
@@ -83,6 +86,7 @@ export function createSupabaseAdminStore(): AdminStore {
                 p_meetings: input.meetings,
                 p_expected_version: input.version ?? null,
                 p_request_id: requestId,
+                p_details: input.details ?? {},
             });
             if (error) throw error;
             return (data ?? {}) as Record<string, unknown>;
@@ -101,7 +105,7 @@ export function createSupabaseAdminStore(): AdminStore {
             return (data ?? {}) as Record<string, unknown>;
         },
 
-        async exportSafeCatalog() {
+        async exportCatalog() {
             const client = getServiceClient();
             const { data: depts, error: deptErr } = await client
                 .from('departments')
@@ -118,6 +122,9 @@ export function createSupabaseAdminStore(): AdminStore {
                     .select(`
                         course_key, semester, full_code, course_code, section, course_name, english_name,
                         credits, hours, course_type_code, course_type, grade, class_group, is_closed, is_archived,
+                        source_serial, main_teacher, teachers, enrollment_total, enrollment_male, enrollment_female,
+                        remarks, chinese_summary, english_summary,
+                        old_main_teacher_code, old_subject_code, old_schedule_code, old_schedule_name, old_teacher_codes,
                         departments(department_code),
                         course_meetings(weekday, periods, periods_text, weeks, weeks_text, classroom)
                     `)
@@ -144,6 +151,20 @@ export function createSupabaseAdminStore(): AdminStore {
                         hours: Number(c.hours),
                         closed: c.is_closed,
                         archived: c.is_archived,
+                        sourceSerial: c.source_serial ?? '',
+                        mainTeacher: c.main_teacher ?? '',
+                        teachers: c.teachers ?? '',
+                        enrollmentTotal: Number(c.enrollment_total ?? 0),
+                        enrollmentMale: Number(c.enrollment_male ?? 0),
+                        enrollmentFemale: Number(c.enrollment_female ?? 0),
+                        remarks: c.remarks ?? '',
+                        chineseSummary: c.chinese_summary ?? '',
+                        englishSummary: c.english_summary ?? '',
+                        oldMainTeacherCode: c.old_main_teacher_code ?? '',
+                        oldSubjectCode: c.old_subject_code ?? '',
+                        oldScheduleCode: c.old_schedule_code ?? '',
+                        oldScheduleName: c.old_schedule_name ?? '',
+                        oldTeacherCodes: c.old_teacher_codes ?? '',
                         meetings: meetings.map((m: Record<string, unknown>) => ({
                             day: m.weekday,
                             periods: m.periods,
@@ -162,12 +183,21 @@ export function createSupabaseAdminStore(): AdminStore {
 
         async createImportPreview(adminId, rows, requestId) {
             const client = getServiceClient();
-            const [{ data: stateRow }, { data: deptRows }, { data: courseKeyRows }] = await Promise.all([
+            const candidateKeys = [...new Set(
+                rows
+                    .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object' && !Array.isArray(r)))
+                    .map(r => `${String(r.semester ?? '').trim()}:${String(r.fullCode ?? '').trim().toUpperCase()}`)
+                    .filter(k => k.length > 2 && !k.startsWith(':') && !k.endsWith(':')),
+            )];
+            const [{ data: stateRow }, { data: deptRows }, courseKeyRes] = await Promise.all([
                 client.from('catalog_state').select('revision').eq('id', 1).single(),
                 client.from('departments').select('department_code, department_name'),
-                client.from('courses').select('course_key'),
+                candidateKeys.length
+                    ? client.from('courses').select('course_key').in('course_key', candidateKeys)
+                    : Promise.resolve({ data: [] as Array<{ course_key: string }>, error: null }),
             ]);
-            const existingCourseKeys = new Set((courseKeyRows ?? []).map(r => String(r.course_key)));
+            if (courseKeyRes.error) throw courseKeyRes.error;
+            const existingCourseKeys = new Set((courseKeyRes.data ?? []).map(r => String(r.course_key)));
             const existingDepts = new Map((deptRows ?? []).map(d => [String(d.department_code), String(d.department_name)]));
 
             const { classified, summary } = classifyImportBatch({

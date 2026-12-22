@@ -1,4 +1,4 @@
-import { requireAuth, type AuthContext } from '../_shared/auth.ts';
+import { requireStudent, type AuthContext } from '../_shared/auth.ts';
 import { detectTimetableConflicts } from '../_shared/conflict-check.ts';
 import { createEdgeHandler, extractSubPath, serveIfDeno } from '../_shared/edge-runner.ts';
 import { HttpError, jsonOk, readJsonBody } from '../_shared/http.ts';
@@ -25,6 +25,8 @@ export interface TimetableSummary {
 export interface TimetablesStore {
     listTimetables(userId: string): Promise<TimetableSummary[]>;
     getTimetableDetail(userId: string, timetableId: string): Promise<Record<string, unknown> | null>;
+    getLatestActiveSemester?(): Promise<string | null>;
+    getTimetableSemester?(userId: string, timetableId: string): Promise<string | null>;
     createTimetable(userId: string, input: { name: string; semester: string; courseId?: string }): Promise<TimetableSummary>;
     renameTimetable(userId: string, timetableId: string, name: string, expectedVersion: number | null): Promise<TimetableSummary>;
     deleteTimetable(userId: string, timetableId: string): Promise<boolean>;
@@ -66,8 +68,9 @@ function createSupabaseTimetablesStore(): TimetablesStore {
                     id, user_id, name, semester, version, created_at, updated_at,
                     timetable_courses(
                         course_id, created_at,
-                        courses(id, course_key, semester, full_code, course_code, course_name, english_name,
+                        courses(id, course_key, semester, full_code, course_code, section, course_name, english_name,
                                 credits, hours, course_type_code, course_type, grade, class_group, is_closed, is_archived,
+                                source_serial, main_teacher, teachers, enrollment_total, enrollment_male, enrollment_female, remarks,
                                 departments(department_code, department_name),
                                 course_meetings(weekday, periods, periods_text, weeks, weeks_text, classroom))
                     )
@@ -103,6 +106,12 @@ function createSupabaseTimetablesStore(): TimetablesStore {
                     ...c,
                     credits: Number(c.credits),
                     hours: Number(c.hours),
+                    main_teacher: String(c.main_teacher ?? ''),
+                    teachers: String(c.teachers ?? ''),
+                    enrollment_total: Number(c.enrollment_total ?? 0),
+                    enrollment_male: Number(c.enrollment_male ?? 0),
+                    enrollment_female: Number(c.enrollment_female ?? 0),
+                    remarks: String(c.remarks ?? ''),
                     department_code: dept?.department_code ?? '',
                     department_name: dept?.department_name ?? '',
                     meetings,
@@ -134,6 +143,29 @@ function createSupabaseTimetablesStore(): TimetablesStore {
                 total_credits: totalCredits,
                 conflicts,
             };
+        },
+        async getLatestActiveSemester() {
+            const client = getServiceClient();
+            const { data, error } = await client
+                .from('courses')
+                .select('semester')
+                .eq('is_archived', false)
+                .order('semester', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+            if (error) throw error;
+            return data?.semester ? String(data.semester) : null;
+        },
+        async getTimetableSemester(userId, timetableId) {
+            const client = getServiceClient();
+            const { data, error } = await client
+                .from('timetables')
+                .select('semester')
+                .eq('id', timetableId)
+                .eq('user_id', userId)
+                .maybeSingle();
+            if (error) throw error;
+            return data?.semester ? String(data.semester) : null;
         },
         async createTimetable(userId, { name, semester, courseId }) {
             const client = getServiceClient();
@@ -229,12 +261,18 @@ export function createTimetablesHandler(
     authCtx: AuthContext = createSupabaseAuthContext(),
 ) {
     return createEdgeHandler(async (req, requestId, corsHeaders) => {
-        const profile = await requireAuth(req, authCtx);
+        const profile = await requireStudent(req, authCtx);
+        const url = new URL(req.url);
         const path = extractSubPath(req, 'timetables');
 
         if (path === '/' || path === '') {
             if (req.method === 'GET') {
                 const plans = await store.listTimetables(profile.id);
+                const includeFirst = url.searchParams.get('includeFirstDetail') === '1';
+                if (includeFirst && plans.length > 0) {
+                    const firstDetail = await store.getTimetableDetail(profile.id, plans[0].id);
+                    return jsonOk(plans, requestId, corsHeaders, { meta: { firstDetail } });
+                }
                 return jsonOk(plans, requestId, corsHeaders);
             }
             if (req.method === 'POST') {
@@ -242,6 +280,14 @@ export function createTimetablesHandler(
                 assertNoUnknownKeys(body, CREATE_KEYS, '建立課表');
                 const name = requireText(body.name, '課表名稱', 1, 60);
                 const semester = requireTerm(body.semester, 'semester');
+                const latestSemester = await store.getLatestActiveSemester?.();
+                if (latestSemester && semester !== latestSemester) {
+                    throw new HttpError(
+                        422,
+                        'PAST_SEMESTER_NOT_PLANNABLE',
+                        `預排課表僅開放規劃最新學期課程（${latestSemester}）`,
+                    );
+                }
                 const courseId = body.courseId ? requireUuid(body.courseId, 'courseId') : undefined;
                 const created = await store.createTimetable(profile.id, { name, semester, courseId });
                 return jsonOk(created, requestId, corsHeaders, { status: 201 });
@@ -276,6 +322,17 @@ export function createTimetablesHandler(
             const timetableId = requireUuid(courseMatch[1], 'timetableId');
             const courseId = requireUuid(courseMatch[2], 'courseId');
             if (req.method === 'PUT') {
+                const [latestSemester, planSemester] = await Promise.all([
+                    store.getLatestActiveSemester ? store.getLatestActiveSemester() : Promise.resolve(null),
+                    store.getTimetableSemester ? store.getTimetableSemester(profile.id, timetableId) : Promise.resolve(null),
+                ]);
+                if (latestSemester && planSemester && planSemester !== latestSemester) {
+                    throw new HttpError(
+                        422,
+                        'PAST_SEMESTER_NOT_PLANNABLE',
+                        `預排課表僅開放規劃最新學期課程（${latestSemester}）`,
+                    );
+                }
                 const result = await store.addCourse(profile.id, timetableId, courseId);
                 return jsonOk(result, requestId, corsHeaders);
             }

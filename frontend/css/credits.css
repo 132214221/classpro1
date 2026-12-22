@@ -44,24 +44,6 @@
     border-radius: var(--radius);
     background: #fafbfc;
 }
-.credit-stacked-bar {
-    display: flex;
-    height: 24px;
-    width: 100%;
-    border: 1px solid #9ab9c9;
-    border-radius: 2px;
-    overflow: hidden;
-    background: var(--blue-light);
-}
-.bar-seg-mandatory {
-    background: #144f96;
-}
-.bar-seg-elective {
-    background: #d9822b;
-}
-.bar-seg-remaining {
-    background: transparent;
-}
 .credit-chart-legend {
     display: flex;
     flex-wrap: wrap;
@@ -100,7 +82,7 @@
     border: 1px solid var(--line);
     background: #f5f7f8;
 }
-.status-pill.passed, .status-pill.approved, .status-pill.counted {
+.status-pill.passed, .status-pill.counted {
     background: #edf7f0;
     color: var(--green);
     border-color: #a7cbb4;
@@ -110,7 +92,7 @@
     color: #795017;
     border-color: #d9bc70;
 }
-.status-pill.failed, .status-pill.rejected, .status-pill.excluded_failed {
+.status-pill.failed, .status-pill.excluded_failed {
     background: var(--red-light);
     color: var(--red);
     border-color: #df9d8e;

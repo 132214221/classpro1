@@ -30,6 +30,20 @@ export interface ImportRowInput {
     hours: number;
     closed: boolean;
     meetings: ReturnType<typeof parseMeetingList>;
+    sourceSerial: string;
+    mainTeacher: string;
+    teachers: string;
+    enrollmentTotal: number;
+    enrollmentMale: number;
+    enrollmentFemale: number;
+    remarks: string;
+    chineseSummary: string;
+    englishSummary: string;
+    oldMainTeacherCode: string;
+    oldSubjectCode: string;
+    oldScheduleCode: string;
+    oldScheduleName: string;
+    oldTeacherCodes: string;
 }
 
 export interface ClassifiedImportRow {
@@ -45,23 +59,26 @@ const ALLOWED_ROW_KEYS = new Set([
     'semester', 'fullCode', 'code', 'section', 'departmentCode', 'departmentName',
     'name', 'englishName', 'grade', 'classGroup', 'typeCode', 'type',
     'credits', 'hours', 'closed', 'meetings',
+    'sourceSerial', 'mainTeacher', 'teachers',
+    'enrollmentTotal', 'enrollmentMale', 'enrollmentFemale',
+    'remarks', 'chineseSummary', 'englishSummary',
+    'oldMainTeacherCode', 'oldSubjectCode', 'oldScheduleCode', 'oldScheduleName', 'oldTeacherCodes',
 ]);
 
-const FORBIDDEN_CELL_KEYS = [
-    '主開課教師姓名', '授課教師姓名', '上課人數', '男學生上課人數', '女學生上課人數',
-    '課表備註', '課程中文摘要', '課程英文摘要', 'teacher', 'teacherName', 'enrollment',
-];
+function parseNonNegInt(value: unknown, label: string): number {
+    if (value === undefined || value === null || String(value).trim() === '') return 0;
+    const num = Number(value);
+    if (!Number.isInteger(num) || num < 0 || num > 10_000) {
+        throw new Error(`${label}須為 0 至 10,000 的整數`);
+    }
+    return num;
+}
 
 function validateSingleImportRow(raw: unknown): ImportRowInput {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
         throw new Error('資料列格式須為物件');
     }
     const obj = raw as Record<string, unknown>;
-    for (const forbidden of FORBIDDEN_CELL_KEYS) {
-        if (Object.hasOwn(obj, forbidden)) {
-            throw new Error(`禁止匯入非公開或敏感欄位：${forbidden}`);
-        }
-    }
     assertNoUnknownKeys(obj, ALLOWED_ROW_KEYS, '匯入列');
 
     const semester = requireTerm(obj.semester, 'semester');
@@ -86,8 +103,26 @@ function validateSingleImportRow(raw: unknown): ImportRowInput {
     const closed = Boolean(obj.closed);
     const meetings = obj.meetings === undefined ? [] : parseMeetingList(obj.meetings);
 
+    const sourceSerial = optionalText(obj.sourceSerial, 'sourceSerial', 24);
+    const mainTeacher = optionalText(obj.mainTeacher, 'mainTeacher', 120);
+    const teachers = optionalText(obj.teachers, 'teachers', 1000);
+    const enrollmentTotal = parseNonNegInt(obj.enrollmentTotal, '上課人數');
+    const enrollmentMale = parseNonNegInt(obj.enrollmentMale, '男學生上課人數');
+    const enrollmentFemale = parseNonNegInt(obj.enrollmentFemale, '女學生上課人數');
+    const remarks = optionalText(obj.remarks, 'remarks', 2000);
+    const chineseSummary = optionalText(obj.chineseSummary, 'chineseSummary', 8000);
+    const englishSummary = optionalText(obj.englishSummary, 'englishSummary', 8000);
+    const oldMainTeacherCode = optionalText(obj.oldMainTeacherCode, 'oldMainTeacherCode', 40);
+    const oldSubjectCode = optionalText(obj.oldSubjectCode, 'oldSubjectCode', 40);
+    const oldScheduleCode = optionalText(obj.oldScheduleCode, 'oldScheduleCode', 40);
+    const oldScheduleName = optionalText(obj.oldScheduleName, 'oldScheduleName', 80);
+    const oldTeacherCodes = optionalText(obj.oldTeacherCodes, 'oldTeacherCodes', 1000);
+
     // 防禦以 =, +, -, @ 開頭之危險公式字元
-    for (const textVal of [name, englishName, classGroup, type, ...meetings.map(m => m.classroom)]) {
+    for (const textVal of [
+        name, englishName, classGroup, type, mainTeacher, teachers, remarks,
+        chineseSummary, englishSummary, ...meetings.map(m => m.classroom),
+    ]) {
         if (/^[=+\-@]/u.test(textVal)) {
             throw new Error('欄位開頭不可含有試算表公式字元 (=, +, -, @)');
         }
@@ -96,6 +131,9 @@ function validateSingleImportRow(raw: unknown): ImportRowInput {
     return {
         semester, fullCode, code, section, departmentCode, departmentName,
         name, englishName, grade, classGroup, typeCode, type, credits, hours, closed, meetings,
+        sourceSerial, mainTeacher, teachers, enrollmentTotal, enrollmentMale, enrollmentFemale,
+        remarks, chineseSummary, englishSummary,
+        oldMainTeacherCode, oldSubjectCode, oldScheduleCode, oldScheduleName, oldTeacherCodes,
     };
 }
 

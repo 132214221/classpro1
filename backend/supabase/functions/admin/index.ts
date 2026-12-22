@@ -66,7 +66,7 @@ async function handleCourseRoutes(
     }
 
     if (path === '/catalog/export' && req.method === 'GET') {
-        return jsonOk(await store.exportSafeCatalog(), requestId, cors);
+        return jsonOk(await store.exportCatalog(), requestId, cors);
     }
 
     if (path === '/imports' && req.method === 'POST') {
@@ -201,7 +201,9 @@ export function createAdminHandler(
 ) {
     return createEdgeHandler(async (req, requestId, corsHeaders) => {
         const path = extractSubPath(req, 'admin');
-        const admin = await requireAdmin(req, authCtx, `admin:${req.method}:${path}`, requestId);
+        const admin = await requireAdmin(req, authCtx, `admin:${req.method}:${path}`, requestId, {
+            live: req.method !== 'GET',
+        });
 
         const courseRes = await handleCourseRoutes(req, path, admin, store, requestId, corsHeaders);
         if (courseRes) return courseRes;

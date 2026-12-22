@@ -7,10 +7,23 @@ import {
     adminListCourses,
     adminPreviewImport,
     adminUpdateCourse,
+    createImportTemplateXls,
     parseAdminSpreadsheetFile,
 } from '../services/admin-service.mjs';
 
 const PAGE_SIZE = 20;
+const SEARCH_DEBOUNCE_MS = 300;
+const QUERY_CACHE_TTL_MS = 60_000;
+
+function parseOptionalInt(value, label) {
+    const text = String(value ?? '').trim();
+    if (!text) return 0;
+    const num = Number(text);
+    if (!Number.isInteger(num) || num < 0 || num > 10_000) {
+        throw new Error(`${label}須為 0 至 10,000 的整數。`);
+    }
+    return num;
+}
 
 function parseIndexList(value, optional, label) {
     const text = String(value ?? '').normalize('NFKC').trim();
@@ -24,12 +37,19 @@ function parseIndexList(value, optional, label) {
     return nums;
 }
 
-export function bindAdminCoursesView({ getDepartments, getSemesters, run, notice, getSpreadsheet }) {
+export function bindAdminCoursesView({ getDepartments, getSemesters, onCatalogChanged, run, notice, getSpreadsheet }) {
     let page = 1;
     let total = 0;
     let currentCourses = [];
     let editingCourse = null;
     let previewBatchId = null;
+    let searchTimer = null;
+    let activeController = null;
+    const queryCache = new Map();
+
+    function resetCache() {
+        queryCache.clear();
+    }
 
     const deptCodeToId = () => new Map(getDepartments().map(d => [d.department_code, d.id]));
 
@@ -106,6 +126,22 @@ export function bindAdminCoursesView({ getDepartments, getSemesters, run, notice
         form.elements.type.value = course?.course_type ?? '';
         form.elements.credits.value = course?.credits ?? 2;
         form.elements.hours.value = course?.hours ?? 2;
+        form.elements.sourceSerial.value = course?.source_serial ?? '';
+        form.elements.mainTeacher.value = course?.main_teacher ?? '';
+        form.elements.teachers.value = course?.teachers ?? '';
+        form.elements.enrollmentTotal.value = course?.enrollment_total ?? 0;
+        form.elements.enrollmentMale.value = course?.enrollment_male ?? 0;
+        form.elements.enrollmentFemale.value = course?.enrollment_female ?? 0;
+        form.elements.remarks.value = course?.remarks ?? '';
+        form.elements.chineseSummary.value = course?.chinese_summary ?? '';
+        form.elements.englishSummary.value = course?.english_summary ?? '';
+        form.elements.oldMainTeacherCode.value = course?.old_main_teacher_code ?? '';
+        form.elements.oldTeacherCodes.value = course?.old_teacher_codes ?? '';
+        form.elements.oldSubjectCode.value = course?.old_subject_code ?? '';
+        form.elements.oldScheduleCode.value = course?.old_schedule_code ?? '';
+        form.elements.oldScheduleName.value = course?.old_schedule_name ?? '';
+        const oldDetails = form.querySelector('.detail-old-codes');
+        if (oldDetails) oldDetails.open = false;
         form.elements.closed.checked = Boolean(course?.is_closed);
         slots.load(course?.course_meetings ?? []);
         openDialog('catalog-editor');
@@ -140,7 +176,9 @@ export function bindAdminCoursesView({ getDepartments, getSemesters, run, notice
                                 if (!ok) return;
                             }
                             await adminArchiveCourse(c.id, archived, c.version);
-                            await reloadCourses();
+                            resetCache();
+                            onCatalogChanged?.();
+                            await reloadCourses({ force: true });
                             notice(archived ? '已下架該班別。' : '已復原上架該班別。');
                         }),
                     },
@@ -159,24 +197,57 @@ export function bindAdminCoursesView({ getDepartments, getSemesters, run, notice
         const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
         const start = (page - 1) * PAGE_SIZE;
         el('catalog-count').textContent = currentCourses.length
-            ? `第 ${start + 1}–${start + currentCourses.length} 筆，共 ${total} 筆`
+            ? `第 ${start + 1}–${start + currentCourses.length} 筆，共 ${total} 筆（第 ${page}/${totalPages} 頁）`
             : '符合 0 筆';
         el('catalog-prev').disabled = page <= 1;
         el('catalog-next').disabled = page >= totalPages;
     }
 
-    async function reloadCourses() {
+    async function reloadCourses({ force = false } = {}) {
+        clearTimeout(searchTimer);
+        if (activeController) activeController.abort();
+        const controller = new AbortController();
+        activeController = controller;
+
         const f = el('catalog-filters');
-        const res = await adminListCourses({
+        const params = {
             q: f.elements.q.value.trim(),
             semester: f.elements.semester.value,
             state: f.elements.state.value,
             page,
             pageSize: PAGE_SIZE,
-        });
-        currentCourses = res.data ?? [];
-        total = res.meta?.total ?? currentCourses.length;
-        renderCourses();
+        };
+        const cacheKey = `${params.q}\0${params.semester}\0${params.state}\0${params.page}`;
+        const cached = !force ? queryCache.get(cacheKey) : null;
+        if (cached && (Date.now() - cached.at) <= QUERY_CACHE_TTL_MS) {
+            currentCourses = cached.items;
+            total = cached.total;
+            renderCourses();
+            const statusEl = el('catalog-status');
+            if (statusEl) statusEl.hidden = true;
+            return;
+        }
+
+        const statusEl = el('catalog-status');
+        if (statusEl) {
+            statusEl.textContent = '載入中…';
+            statusEl.hidden = false;
+        }
+        try {
+            const res = await adminListCourses(params, controller.signal);
+            if (activeController !== controller) return;
+            currentCourses = res.data ?? [];
+            total = res.meta?.total ?? currentCourses.length;
+            queryCache.set(cacheKey, { items: currentCourses, total, at: Date.now() });
+            renderCourses();
+        } catch (error) {
+            if (error?.name === 'AbortError') return;
+            throw error;
+        } finally {
+            if (activeController === controller && statusEl) {
+                statusEl.hidden = true;
+            }
+        }
     }
 
     function renderImportPreview(preview) {
@@ -219,6 +290,20 @@ export function bindAdminCoursesView({ getDepartments, getSemesters, run, notice
                     grade: f.grade.value.trim(),
                     class_group: f.classGroup.value.trim(),
                     is_closed: f.closed.checked,
+                    source_serial: f.sourceSerial.value.trim(),
+                    main_teacher: f.mainTeacher.value.trim(),
+                    teachers: f.teachers.value.trim(),
+                    enrollment_total: parseOptionalInt(f.enrollmentTotal.value, '上課人數'),
+                    enrollment_male: parseOptionalInt(f.enrollmentMale.value, '男學生人數'),
+                    enrollment_female: parseOptionalInt(f.enrollmentFemale.value, '女學生人數'),
+                    remarks: f.remarks.value.trim(),
+                    chinese_summary: f.chineseSummary.value.trim(),
+                    english_summary: f.englishSummary.value.trim(),
+                    old_main_teacher_code: f.oldMainTeacherCode.value.trim(),
+                    old_subject_code: f.oldSubjectCode.value.trim(),
+                    old_schedule_code: f.oldScheduleCode.value.trim(),
+                    old_schedule_name: f.oldScheduleName.value.trim(),
+                    old_teacher_codes: f.oldTeacherCodes.value.trim(),
                     meetings: slots.read(),
                 };
                 if (editingCourse) {
@@ -230,7 +315,9 @@ export function bindAdminCoursesView({ getDepartments, getSemesters, run, notice
                     await adminCreateCourse(payload);
                 }
                 el('catalog-editor').close();
-                await reloadCourses();
+                resetCache();
+                onCatalogChanged?.();
+                await reloadCourses({ force: true });
                 notice(editingCourse ? '課程更新成功。' : '課程新增成功。');
             } catch (error) {
                 el('catalog-editor-error').textContent = error.message;
@@ -239,11 +326,17 @@ export function bindAdminCoursesView({ getDepartments, getSemesters, run, notice
         })();
     });
 
-    el('catalog-filters').addEventListener('input', () => {
+    const filtersForm = el('catalog-filters');
+    filtersForm.addEventListener('input', event => {
         page = 1;
-        void run(reloadCourses);
+        if (event.target.tagName === 'SELECT') {
+            void run(reloadCourses);
+            return;
+        }
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => void run(reloadCourses), SEARCH_DEBOUNCE_MS);
     });
-    el('catalog-filters').addEventListener('submit', event => {
+    filtersForm.addEventListener('submit', event => {
         event.preventDefault();
         page = 1;
         void run(reloadCourses);
@@ -261,14 +354,22 @@ export function bindAdminCoursesView({ getDepartments, getSemesters, run, notice
         const { data } = await adminExportCatalog();
         const bytes = new TextEncoder().encode(`${JSON.stringify(data, null, 2)}\n`);
         downloadFile(bytes, 'course-catalog-export.json', 'application/json');
-        notice('已匯出安全版課程目錄 JSON（不含非公開欄位）。');
+        notice('已匯出完整課程目錄 JSON。');
+    }));
+
+    el('import-template-btn')?.addEventListener('click', () => void run(async () => {
+        const spreadsheet = await getSpreadsheet();
+        const bytes = createImportTemplateXls(spreadsheet);
+        downloadFile(bytes, '課程匯入範本-32欄完整欄位.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        notice('已下載標準 32 欄完整課程匯入範本。');
     }));
 
     el('import-preview-btn')?.addEventListener('click', () => void run(async () => {
         const file = el('import-file-input').files?.[0];
         if (!file) throw new Error('請先選擇要匯入的 Excel 試算表檔案。');
+        const spreadsheet = await getSpreadsheet();
         const bytes = await file.arrayBuffer();
-        const rows = parseAdminSpreadsheetFile(bytes, getSpreadsheet());
+        const rows = parseAdminSpreadsheetFile(bytes, spreadsheet);
         const { data } = await adminPreviewImport(rows);
         renderImportPreview(data);
         notice('已完成試算表匯入預覽（尚未寫入正式資料庫）。');
@@ -279,9 +380,11 @@ export function bindAdminCoursesView({ getDepartments, getSemesters, run, notice
         const { data } = await adminCommitImport(previewBatchId);
         previewBatchId = null;
         el('import-commit-btn').disabled = true;
-        await reloadCourses();
+        resetCache();
+        onCatalogChanged?.();
+        await reloadCourses({ force: true });
         notice(`批次匯入提交成功！共套用 ${data.applied_count ?? 0} 筆課程。`);
     }));
 
-    return { reloadCourses };
+    return { reloadCourses, resetCache };
 }

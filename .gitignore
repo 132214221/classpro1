@@ -12,11 +12,14 @@ tmp/
 .env.local
 .env.*.local
 
-# Raw school workbook containing private teacher/enrollment columns
+# Raw school course workbooks (keep outside repository; import into database instead)
 *.xlsx
 !tests/fixtures/*.xlsx
 
 # Supabase local temp/runtime state
+supabase/.branches/
+supabase/.temp/
+supabase/.env
 backend/supabase/.branches/
 backend/supabase/.temp/
 backend/supabase/.env

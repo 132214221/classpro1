@@ -1,0 +1,301 @@
+/* =========================================================
+   UI 微動效、狀態轉場與載入骨架樣式（全採外連 CSS，零 inline style，支援 reduced-motion）
+   ========================================================= */
+
+html {
+    scroll-behavior: smooth;
+}
+
+@keyframes pageFadeSlide {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes rowFadeIn {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes rowCascade {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes chipPop {
+    from {
+        opacity: 0;
+        transform: scale(0.92);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+@keyframes panelSlideDown {
+    from {
+        opacity: 0;
+        transform: translateY(-6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes toastSlideUp {
+    from {
+        opacity: 0;
+        transform: translate(-50%, 14px);
+    }
+    to {
+        opacity: 1;
+        transform: translate(-50%, 0);
+    }
+}
+
+@keyframes favPop {
+    0% { transform: scale(1); }
+    45% { transform: scale(1.09); }
+    100% { transform: scale(1); }
+}
+
+@keyframes barGrowX {
+    from {
+        transform: scaleX(0);
+    }
+    to {
+        transform: scaleX(1);
+    }
+}
+
+@keyframes conflictPulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgb(180 35 24 / 14%); }
+    50% { box-shadow: 0 0 0 4px rgb(180 35 24 / 22%); }
+}
+
+@keyframes shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+
+/* 主頁面與管理面板切頁進場 */
+main > section:not([hidden]),
+.demo-panel:not([hidden]) {
+    animation: pageFadeSlide .26s var(--ease) both;
+}
+
+/* 展開面板滑出 */
+#advanced-panel:not([hidden]),
+#admin-student-detail:not([hidden]),
+#import-preview-wrap:not([hidden]) {
+    animation: panelSlideDown .22s var(--ease) both;
+}
+
+/* 查詢結果表列與卡片錯落進場（純 CSS nth-child，免 inline style；採純透明度避免觸發捲軸與寬度跳動） */
+.course-table tbody tr,
+.result-cards .course-card {
+    animation: rowFadeIn .22s var(--ease) both;
+}
+.plan-courses .course-card {
+    animation: rowCascade .22s var(--ease) both;
+}
+.course-table tbody tr:nth-child(1), .result-cards .course-card:nth-child(1), .plan-courses .course-card:nth-child(1) { animation-delay: 0ms; }
+.course-table tbody tr:nth-child(2), .result-cards .course-card:nth-child(2), .plan-courses .course-card:nth-child(2) { animation-delay: 12ms; }
+.course-table tbody tr:nth-child(3), .result-cards .course-card:nth-child(3), .plan-courses .course-card:nth-child(3) { animation-delay: 24ms; }
+.course-table tbody tr:nth-child(4), .result-cards .course-card:nth-child(4), .plan-courses .course-card:nth-child(4) { animation-delay: 36ms; }
+.course-table tbody tr:nth-child(5), .result-cards .course-card:nth-child(5), .plan-courses .course-card:nth-child(5) { animation-delay: 48ms; }
+.course-table tbody tr:nth-child(6), .result-cards .course-card:nth-child(6), .plan-courses .course-card:nth-child(6) { animation-delay: 60ms; }
+.course-table tbody tr:nth-child(7), .result-cards .course-card:nth-child(7), .plan-courses .course-card:nth-child(7) { animation-delay: 72ms; }
+.course-table tbody tr:nth-child(8), .result-cards .course-card:nth-child(8), .plan-courses .course-card:nth-child(8) { animation-delay: 84ms; }
+.course-table tbody tr:nth-child(9), .result-cards .course-card:nth-child(9), .plan-courses .course-card:nth-child(9) { animation-delay: 96ms; }
+.course-table tbody tr:nth-child(10), .result-cards .course-card:nth-child(10), .plan-courses .course-card:nth-child(10) { animation-delay: 108ms; }
+.course-table tbody tr:nth-child(n+11), .result-cards .course-card:nth-child(n+11), .plan-courses .course-card:nth-child(n+11) { animation-delay: 120ms; }
+
+/* 條件標籤與互動回饋 */
+.chip {
+    animation: chipPop .18s var(--ease) both;
+}
+.chip button:hover {
+    color: var(--red);
+}
+.button,
+.nav-button {
+    transition: background .15s var(--ease), border-color .15s var(--ease), transform .12s var(--ease), box-shadow .15s var(--ease);
+}
+.button:hover:not(:disabled),
+.nav-button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 2px 6px rgb(0 120 174 / 12%);
+}
+.button:active:not(:disabled),
+.nav-button:active {
+    transform: translateY(0) scale(0.98);
+    box-shadow: none;
+}
+.button.favorited {
+    animation: favPop .28s var(--ease);
+}
+
+/* 課程列表狀態徽章（已修過 / 衝堂）與可排篩選 */
+.course-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.inline-badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 2px;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.4;
+    border: 1px solid transparent;
+}
+.inline-badge.passed {
+    background: #edf7f0;
+    color: var(--green);
+    border-color: #a7cbb4;
+}
+.inline-badge.conflict {
+    background: var(--red-light);
+    color: var(--red);
+    border-color: #df9d8e;
+}
+.inline-check {
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: white;
+    white-space: nowrap;
+}
+.inline-check span {
+    font-size: 16px;
+    font-weight: 600;
+}
+
+/* Toast 與 Dialog 轉場（關閉與開啟皆採平順淡出淡入，不卡頓殘影） */
+.toast:not([hidden]) {
+    animation: toastSlideUp .22s var(--ease) both;
+}
+dialog {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+    transition: opacity .18s var(--ease), transform .2s var(--ease), display .18s allow-discrete, overlay .18s allow-discrete;
+}
+dialog[open] {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+}
+@starting-style {
+    dialog[open] {
+        opacity: 0;
+        transform: translateY(8px) scale(0.97);
+    }
+}
+dialog::backdrop {
+    opacity: 0;
+    transition: opacity .18s var(--ease), display .18s allow-discrete, overlay .18s allow-discrete;
+}
+dialog[open]::backdrop {
+    opacity: 1;
+}
+@starting-style {
+    dialog[open]::backdrop {
+        opacity: 0;
+    }
+}
+
+/* 課表事件塊微浮起與衝堂警示脈動 */
+.event {
+    transition: border-color .15s var(--ease), transform .14s var(--ease), box-shadow .16s var(--ease);
+}
+.event:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 3px 8px rgb(22 50 71 / 12%);
+}
+.event.conflicting {
+    animation: conflictPulse 2.2s ease-in-out infinite;
+}
+
+/* 畢業學分卡片互動與條形圖動態展開 */
+.credit-stat-card {
+    transition: border-color .18s var(--ease), transform .18s var(--ease), box-shadow .18s var(--ease);
+}
+.credit-stat-card:hover {
+    border-color: #8ab8cb;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgb(0 120 174 / 10%);
+}
+.credit-chart-svg rect {
+    transform-origin: left center;
+    transition: width .35s var(--ease), x .35s var(--ease);
+}
+.credit-chart-svg.animate-enter rect {
+    animation: barGrowX .5s var(--ease) both;
+}
+.credit-simulate-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    margin: 10px 0 4px;
+    border: 1px solid #bdd6e1;
+    border-radius: var(--radius);
+    background: var(--blue-light);
+}
+
+/* 載入骨架 Shimmer */
+.skeleton-list {
+    display: grid;
+    gap: 10px;
+    margin-top: 8px;
+}
+.skeleton-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: white;
+}
+.skeleton-line {
+    display: block;
+    height: 18px;
+    border-radius: 3px;
+    background: linear-gradient(90deg, #eef2f5 25%, #dfe7ec 50%, #eef2f5 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.3s linear infinite;
+}
+.skeleton-line.wide { width: 58%; }
+.skeleton-line.narrow { width: 22%; }
+
+/* 完整保留系統減少動態效果偏好設定 */
+@media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+    }
+}

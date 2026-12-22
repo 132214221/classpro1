@@ -4,9 +4,10 @@ import {
     startShell,
     updateAuthHeader,
 } from './core/app-shell.mjs';
-import { el } from './core/dom.mjs';
+import { el, issueFormCsrfToken, loadSpreadsheet, openDialog, verifyFormCsrfToken } from './core/dom.mjs';
 import { bindAdminShell } from './admin/admin-shell-view.mjs';
 import {
+    changeOwnPassword,
     getAccessToken,
     isSupabaseConfigured,
     signInWithAccountId,
@@ -16,7 +17,7 @@ import {
 import {
     clearCatalogCache,
     fetchCatalogOptions,
-    fetchSemesterBundle,
+    fetchSemesterDetailsMap,
 } from './services/catalog-service.mjs';
 import {
     addFavorite,
@@ -29,57 +30,75 @@ import { bindCreditsView } from './student/credits-view.mjs';
 import { bindFavoritesView } from './student/favorites-view.mjs';
 import { bindScheduleView } from './student/schedule-view.mjs';
 
+const DATA_FRESH_MS = 60_000;
 const notice = createNotice();
-const run = createActionRunner(notice);
-
-const getSpreadsheet = () => {
-    if (!globalThis.XLSX) throw new Error('試算表元件未載入，請重新整理網頁。');
-    return globalThis.XLSX;
-};
-
 let currentProfile = null;
 let cachedOptions = null;
 let favoritesList = [];
 let favoriteCourseIds = new Set();
 let favoritesLoaded = false;
+let favoritesLoadedAt = 0;
 let signingOut = false;
 
+let shell;
+let searchView;
+let scheduleView;
+let creditsView;
+let favoritesView;
+let adminShell;
+
+async function handleUnauthorized() {
+    if (!currentProfile) return;
+    clearPrivateState();
+    await shell.navigate('login', false);
+    notice('登入憑證已過期，請重新登入。', true);
+}
+
+const run = createActionRunner(notice, handleUnauthorized);
+const getSpreadsheet = () => loadSpreadsheet();
+
 async function ensureOptions() {
-    if (!cachedOptions && isSupabaseConfigured() && currentProfile) {
-        cachedOptions = await fetchCatalogOptions().catch(() => null);
-        const latestSem = cachedOptions?.semesters?.[0];
-        if (latestSem) {
-            void fetchSemesterBundle(latestSem, cachedOptions.catalogRevision).catch(() => undefined);
-        }
+    if (!isSupabaseConfigured() || !currentProfile) return cachedOptions;
+    cachedOptions = await fetchCatalogOptions(undefined, {
+        includeLatestBundle: currentProfile.role !== 'admin',
+    }).catch(() => cachedOptions);
+    if (currentProfile.role !== 'admin' && cachedOptions?.semesters?.[0]) {
+        void fetchSemesterDetailsMap(cachedOptions.semesters[0], cachedOptions.catalogRevision).catch(() => undefined);
     }
     return cachedOptions;
 }
 
-const creditsView = bindCreditsView();
-
-let searchView;
-const scheduleView = bindScheduleView({
+scheduleView = bindScheduleView({
     getSemesters: () => cachedOptions?.semesters ?? [],
-    onChanged: () => searchView?.render(),
+    onChanged: () => {
+        searchView?.syncRowStates();
+        creditsView?.syncPlan();
+    },
+    onOpenCourseDetail: course => searchView?.openDetail(course),
     run,
     notice,
     getSpreadsheet,
 });
 
-const favoritesView = bindFavoritesView({
+creditsView = bindCreditsView({
+    getPlannedCourses: () => scheduleView.getTargetPlanCourses(),
+});
+
+favoritesView = bindFavoritesView({
     getFavorites: () => favoritesList,
+    isPlannableSemester: semester => scheduleView.isPlannableSemester(semester),
+    onOpenCourseDetail: course => searchView?.openDetail(course),
     onRemoveFavorite: async courseId => {
-        // 即時從畫面移除後同步後端
         const prevList = favoritesList;
         favoritesList = favoritesList.filter(item => item.course_id !== courseId);
         favoriteCourseIds = new Set(favoritesList.map(item => item.course_id));
-        searchView?.render();
+        searchView?.syncRowStates(courseId);
         try {
             await removeFavorite(courseId);
         } catch (err) {
             favoritesList = prevList;
             favoriteCourseIds = new Set(prevList.map(item => item.course_id));
-            searchView?.render();
+            searchView?.syncRowStates(courseId);
             throw err;
         }
     },
@@ -91,8 +110,10 @@ const favoritesView = bindFavoritesView({
 });
 
 searchView = bindCourseSearch({
+    canUseStudentFeatures: () => currentProfile?.role === 'student',
     isFavorited: courseId => favoriteCourseIds.has(courseId),
     toggleFavorite: async courseId => {
+        if (currentProfile?.role !== 'student') return false;
         const wasFav = favoriteCourseIds.has(courseId);
         if (wasFav) {
             favoriteCourseIds.delete(courseId);
@@ -114,6 +135,7 @@ searchView = bindCourseSearch({
             void fetchFavorites().then(list => {
                 favoritesList = list;
                 favoriteCourseIds = new Set(list.map(i => i.course_id));
+                favoritesLoadedAt = Date.now();
                 favoritesView.render();
             }).catch(() => undefined);
         } catch (err) {
@@ -123,17 +145,33 @@ searchView = bindCourseSearch({
         return true;
     },
     isCourseInTargetPlan: (semester, courseId) => scheduleView.isCourseInTargetPlan(semester, courseId),
-    getTargetPlans: semester => scheduleView.getTargetPlans(semester),
-    onSelectTargetPlan: id => scheduleView.select(id),
-    onAddToPlan: course => scheduleView.addCourse(course),
+    isCoursePassed: course => creditsView.isCoursePassed(course),
+    hasPlanConflict: course => scheduleView.hasConflictWithCourse(course),
+    isPlannableSemester: semester => currentProfile?.role === 'student' && scheduleView.isPlannableSemester(semester),
+    getTargetPlans: semester => (currentProfile?.role === 'student'
+        ? scheduleView.getTargetPlans(semester)
+        : { plans: [], selectedId: '' }),
+    onSelectTargetPlan: id => {
+        if (currentProfile?.role !== 'student') return Promise.resolve();
+        return scheduleView.select(id);
+    },
+    onAddToPlan: course => {
+        if (currentProfile?.role !== 'student') return Promise.resolve();
+        return scheduleView.addCourse(course);
+    },
     run,
     notice,
     getSpreadsheet,
 });
 
-const adminShell = bindAdminShell({
+adminShell = bindAdminShell({
     getDepartments: () => cachedOptions?.departments ?? [],
     getSemesters: () => cachedOptions?.semesters ?? [],
+    onCatalogChanged: () => {
+        cachedOptions = null;
+        clearCatalogCache();
+        searchView.resetCache();
+    },
     run,
     notice,
     getSpreadsheet,
@@ -145,11 +183,12 @@ function clearPrivateState() {
     favoritesList = [];
     favoriteCourseIds = new Set();
     favoritesLoaded = false;
+    favoritesLoadedAt = 0;
     clearCatalogCache();
     searchView.resetCache();
     scheduleView.clearState();
     creditsView.clearState();
-    favoritesView.render();
+    favoritesView.render({ force: true });
     adminShell.clearAdminWorkspace();
     updateAuthHeader({ profile: null, onLogout: handleLogout });
 }
@@ -162,13 +201,70 @@ function prefetchUserWorkspace(profile) {
                 favoritesList = favs;
                 favoriteCourseIds = new Set(favs.map(i => i.course_id));
                 favoritesLoaded = true;
+                favoritesLoadedAt = Date.now();
                 favoritesView.render();
-                searchView.render();
+                searchView.syncRowStates();
             }).catch(() => undefined),
             scheduleView.reload().catch(() => undefined),
-            creditsView.reload().catch(() => undefined),
+            creditsView.reload().then(() => {
+                searchView.syncRowStates();
+            }).catch(() => undefined),
         ]);
     }
+}
+
+function openPasswordModal() {
+    const form = el('password-form');
+    if (!form) return;
+    form.reset();
+    issueFormCsrfToken(form);
+    el('password-form-error').hidden = true;
+    openDialog('password-dialog');
+    form.elements.current_password?.focus();
+}
+
+function bindPasswordDialog() {
+    const form = el('password-form');
+    if (!form) return;
+    issueFormCsrfToken(form);
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        void (async () => {
+            const errBox = el('password-form-error');
+            const btn = el('password-save-btn');
+            errBox.hidden = true;
+            try {
+                verifyFormCsrfToken(form);
+                const cur = form.elements.current_password.value;
+                const next = form.elements.new_password.value;
+                const confirm = form.elements.confirm_password.value;
+                if (next !== confirm) {
+                    throw new Error('兩次輸入的新密碼不一致。');
+                }
+                if (btn) {
+                    btn.disabled = true;
+                    btn.textContent = '更新中…';
+                }
+                await changeOwnPassword({
+                    accountId: currentProfile?.account_id,
+                    currentPassword: cur,
+                    newPassword: next,
+                });
+                el('password-dialog').close();
+                form.reset();
+                issueFormCsrfToken(form);
+                notice('密碼已更新，下次登入請使用新密碼。');
+            } catch (error) {
+                errBox.textContent = error.message || '密碼修改失敗。';
+                errBox.hidden = false;
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = '儲存新密碼';
+                }
+            }
+        })();
+    });
 }
 
 async function hydrateUserSession(knownProfile = null) {
@@ -191,7 +287,7 @@ async function hydrateUserSession(knownProfile = null) {
             return null;
         }
     }
-    updateAuthHeader({ profile: currentProfile, onLogout: handleLogout });
+    updateAuthHeader({ profile: currentProfile, onLogout: handleLogout, onChangePassword: openPasswordModal });
     prefetchUserWorkspace(currentProfile);
     return currentProfile;
 }
@@ -199,8 +295,7 @@ async function hydrateUserSession(knownProfile = null) {
 async function handleLogout() {
     signingOut = true;
     clearPrivateState();
-    location.hash = '#login';
-    await shell.refreshRoute(true);
+    await shell.navigate('login', true);
     notice('已登出系統。');
     try {
         await signOutUser();
@@ -212,20 +307,12 @@ async function handleLogout() {
 function bindInlineLoginForm() {
     const form = el('inline-login-form');
     if (!form) return;
-    const tokenInput = form.elements.csrf_token;
-    if (tokenInput) {
-        const nonce = crypto.randomUUID();
-        sessionStorage.setItem('classpro:auth:nonce', nonce);
-        tokenInput.value = nonce;
-    }
+    issueFormCsrfToken(form, { rotate: true });
 
     form.addEventListener('submit', event => {
         event.preventDefault();
         void run(async () => {
-            const expected = sessionStorage.getItem('classpro:auth:nonce');
-            if (tokenInput && (!expected || tokenInput.value !== expected)) {
-                throw new Error('表單驗證逾時，請重新整理頁面。');
-            }
+            verifyFormCsrfToken(form);
             const btn = form.querySelector('button[type="submit"]');
             if (btn) {
                 btn.disabled = true;
@@ -238,13 +325,8 @@ function bindInlineLoginForm() {
                 });
                 const prof = await hydrateUserSession(loginRes.userProfile ?? null);
                 form.reset();
-                if (tokenInput) {
-                    const nextNonce = crypto.randomUUID();
-                    sessionStorage.setItem('classpro:auth:nonce', nextNonce);
-                    tokenInput.value = nextNonce;
-                }
-                location.hash = prof?.role === 'admin' ? '#admin' : '#student';
-                await shell.refreshRoute(true);
+                issueFormCsrfToken(form, { rotate: true });
+                await shell.navigate(prof?.role === 'admin' ? 'admin' : 'student', true);
             } finally {
                 if (btn) {
                     btn.disabled = false;
@@ -265,35 +347,47 @@ async function onRoute(route) {
         return;
     }
 
+    const now = Date.now();
     if (route === 'student') {
         await searchView.init();
         cachedOptions = searchView.getOptions() ?? cachedOptions;
     } else if (route === 'schedule') {
+        if (currentProfile.role !== 'student') return;
         await ensureOptions();
         if (scheduleView.hasLoaded()) {
             scheduleView.render();
-            void scheduleView.reload().catch(() => undefined);
+            if ((now - scheduleView.getLastLoadedAt()) > DATA_FRESH_MS) {
+                void scheduleView.reload().catch(() => undefined);
+            }
         } else {
             await scheduleView.reload();
         }
     } else if (route === 'favorites') {
+        if (currentProfile.role !== 'student') return;
         if (favoritesLoaded) {
             favoritesView.render();
-            void fetchFavorites().then(favs => {
-                favoritesList = favs;
-                favoriteCourseIds = new Set(favs.map(i => i.course_id));
-                favoritesView.render();
-            }).catch(() => undefined);
+            if ((now - favoritesLoadedAt) > DATA_FRESH_MS) {
+                void fetchFavorites().then(favs => {
+                    favoritesList = favs;
+                    favoriteCourseIds = new Set(favs.map(i => i.course_id));
+                    favoritesLoadedAt = Date.now();
+                    favoritesView.render();
+                }).catch(() => undefined);
+            }
         } else {
             favoritesList = await fetchFavorites();
             favoriteCourseIds = new Set(favoritesList.map(item => item.course_id));
             favoritesLoaded = true;
+            favoritesLoadedAt = Date.now();
             favoritesView.render();
         }
     } else if (route === 'credits') {
+        if (currentProfile.role !== 'student') return;
         if (creditsView.hasData()) {
             creditsView.render();
-            void creditsView.reload().catch(() => undefined);
+            if ((now - creditsView.getLastLoadedAt()) > DATA_FRESH_MS) {
+                void creditsView.reload().catch(() => undefined);
+            }
         } else {
             await creditsView.reload();
         }
@@ -310,7 +404,7 @@ async function onRoute(route) {
     }
 }
 
-const shell = startShell({
+shell = startShell({
     getSessionState: () => ({ profile: currentProfile }),
     onRoute,
     notice,
@@ -318,6 +412,7 @@ const shell = startShell({
 
 async function boot() {
     bindInlineLoginForm();
+    bindPasswordDialog();
     await hydrateUserSession();
     subscribeAuthChanges(event => {
         if (event === 'SIGNED_OUT' && !signingOut) {
